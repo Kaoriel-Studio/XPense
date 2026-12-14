@@ -55,5 +55,9 @@ if [ -n "$domain" ]; then
   set_env COMPOSE_PROFILES https
 fi
 
+mkdir -p deploy/state/in deploy/state/out
+chmod 1777 deploy/state/in 2>/dev/null || echo "warning: deploy/state/in is not writable by the app; in-app updates need deploy/updater/install.sh" >&2
+
 docker compose up -d --build
-exec "$here/verify.sh"
+"$here/verify.sh"
+git rev-parse HEAD > deploy/state/out/deployed 2>/dev/null || true

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -70,6 +71,8 @@ func run() error {
 			StaticDir:  staticDir,
 			SetupToken: setupToken,
 			TrustProxy: os.Getenv("XPENSE_TRUST_PROXY") == "1",
+			UpdateDir:  os.Getenv("XPENSE_UPDATE_DIR"),
+			BackupDir:  filepath.Join(filepath.Dir(dbPath), "backups"),
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       5 * time.Minute,

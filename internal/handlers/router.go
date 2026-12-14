@@ -9,22 +9,33 @@ import (
 
 	"xpense/internal/ai"
 	"xpense/internal/db"
+	"xpense/internal/update"
 )
 
 type API struct {
-	Store *db.Store
-	Agent *ai.Agent
-	Auth  *Auth
+	Store     *db.Store
+	Agent     *ai.Agent
+	Auth      *Auth
+	Updater   update.Updater
+	BackupDir string
 }
 
 type Options struct {
 	StaticDir  string
 	SetupToken string
 	TrustProxy bool
+	UpdateDir  string
+	BackupDir  string
 }
 
 func NewRouter(store *db.Store, opt Options) http.Handler {
-	a := &API{Store: store, Agent: ai.New(store), Auth: NewAuth(opt.SetupToken)}
+	a := &API{
+		Store:     store,
+		Agent:     ai.New(store),
+		Auth:      NewAuth(opt.SetupToken),
+		Updater:   update.Updater{Dir: opt.UpdateDir},
+		BackupDir: opt.BackupDir,
+	}
 	r := chi.NewRouter()
 	if opt.TrustProxy {
 		r.Use(proxyClientIP)
@@ -61,6 +72,9 @@ func NewRouter(store *db.Store, opt Options) http.Handler {
 			r.Use(a.requireAuth)
 			r.Use(middleware.Timeout(30 * time.Second))
 			r.Use(middleware.Compress(5))
+			r.Get("/update", a.updateStatus)
+			r.Post("/update/check", a.requestUpdate(update.ActionCheck))
+			r.Post("/update/apply", a.requestUpdate(update.ActionApply))
 			r.Get("/game", a.gameState)
 			r.Post("/game/chest", a.openChest)
 			r.Put("/game/equip", a.equip)

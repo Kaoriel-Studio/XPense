@@ -10,3 +10,4 @@ web/dist/
 /scripts/personal/
 web/.vitest/
 .env
+deploy/state/

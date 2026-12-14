@@ -20,6 +20,7 @@ import type {
   ChestResult,
   AIConfig,
   AIMessage,
+  UpdateStatus,
 } from './types'
 
 export const UNAUTHORIZED_EVENT = 'xpense:unauthorized'
@@ -128,6 +129,10 @@ export const api = {
   aiMessages: () => request<AIMessage[]>('GET', '/ai/messages'),
   clearAI: () => request<void>('DELETE', '/ai/messages'),
   aiChat: (message: string) => request<{ messages: AIMessage[]; changed: boolean }>('POST', '/ai/chat', { message }),
+
+  updateStatus: () => request<UpdateStatus>('GET', '/update'),
+  checkUpdate: () => request<void>('POST', '/update/check'),
+  applyUpdate: () => request<void>('POST', '/update/apply'),
 
   importBackup: async (file: File) => {
     const fd = new FormData()

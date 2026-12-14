@@ -9,8 +9,11 @@ services:
       TZ: ${TZ:-UTC}
       XPENSE_SETUP_TOKEN: ${XPENSE_SETUP_TOKEN:-}
       XPENSE_TRUST_PROXY: ${XPENSE_TRUST_PROXY:-0}
+      XPENSE_UPDATE_DIR: /update
     volumes:
       - xpense-data:/data
+      - ./deploy/state/in:/update/in
+      - ./deploy/state/out:/update/out:ro
 
   caddy:
     image: caddy:2-alpine

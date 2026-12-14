@@ -298,3 +298,21 @@ export interface AIMessage {
   tool_call_id: string
   created_at: string
 }
+
+export interface AppVersion {
+  sha: string
+  date: string
+  subject: string
+}
+
+export interface UpdateStatus {
+  enabled: boolean
+  pending: boolean
+  state: 'idle' | 'checking' | 'updating' | 'failed'
+  message: string
+  checked_at: string
+  current: AppVersion
+  latest: AppVersion
+  behind: number
+  changes: string[]
+}

@@ -6,6 +6,7 @@ import { money } from '../lib/format'
 import { Hero, equippedTitle } from '../lib/game'
 import { Gems } from '../views/HeroView'
 import { Icon } from './Icon'
+import { UpdateSection } from './UpdateSection'
 import { Button, ConfirmModal, Field, FormError, Modal, Toggle } from './ui'
 import { POPULAR_CURRENCIES, allCurrencies, currencyName, currencySample, isCurrencyCode } from '../lib/currency'
 
@@ -306,6 +307,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           )}
         </Field>
 
+        <UpdateSection />
         <DataSection onClose={onClose} />
       </form>
     </Modal>

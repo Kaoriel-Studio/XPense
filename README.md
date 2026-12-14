@@ -120,8 +120,18 @@ sh skills/deploy-xpense/scripts/deploy.sh
 
 ### Обновление и резервная копия
 
+Обновление из приложения: **Настройки → Обновление**. Включается один раз на сервере (Linux с systemd):
+
 ```bash
-git pull && docker compose up -d --build
+sudo sh deploy/updater/install.sh
+```
+
+Кнопка оставляет заявку, а служба `xpense-updater` на сервере забирает код из GitHub, пересобирает и перезапускает приложение. Если новая версия не собралась или не запустилась, остаётся прежняя. Перед обновлением сохраняется копия базы в `/data/backups`. У самого приложения доступа к Docker нет. Учтите: всё, что попадёт в ветку на GitHub, окажется на сервере после нажатия кнопки.
+
+Вручную:
+
+```bash
+git pull && sh skills/deploy-xpense/scripts/deploy.sh
 docker compose stop xpense && docker compose cp xpense:/data/xpense.db ./xpense-backup.db && docker compose start xpense
 ```
 
@@ -208,6 +218,7 @@ make build       # web/dist + один статический бинарник .
 | `XPENSE_DB` | `data/xpense.db` | Файл SQLite (создаётся сам, миграции применяются при запуске) |
 | `XPENSE_STATIC` | `web/dist` | Собранный фронтенд; если папки нет, работает только API |
 | `XPENSE_SETUP_TOKEN` | — | Если задан, без него нельзя создать аккаунт |
+| `XPENSE_UPDATE_DIR` | — | Папка обмена со службой обновлений (в Docker задана в `docker-compose.yml`) |
 | `XPENSE_TRUST_PROXY` | `0` | `1` — брать IP клиента из заголовков прокси: последний адрес в `X-Forwarded-For` (его дописывает прокси, клиент подделать не может), иначе `X-Real-IP` |
 
 ### Устройство
