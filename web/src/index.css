@@ -1,0 +1,445 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-pixel: 'Rubik', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-bg: #181825;
+  --color-bg-deep: #11111b;
+  --color-panel: #232338;
+  --color-panel-2: #2c2c47;
+  --color-panel-3: #37375a;
+  --color-edge: #0b0b12;
+  --color-ink: #ecebf5;
+  --color-muted: #9d9bbd;
+  --color-faint: #6c6a8f;
+
+  --color-gold: #f8c35b;
+  --color-gold-dark: #b9862c;
+  --color-spent: #f2735a;
+  --color-spent-dark: #b44a36;
+  --color-planned: #f5b342;
+  --color-reserve: #38bdf8;
+  --color-saved: #8b7cf6;
+  --color-saved-dark: #5b4bc4;
+  --color-remain: #3ed598;
+  --color-remain-dark: #22946a;
+  --color-danger: #ef4f5f;
+  --color-danger-dark: #a82c3a;
+}
+
+html[data-font='pixel'] {
+  --font-pixel: 'Pixelify Sans', 'Rubik', ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+  body {
+    @apply bg-bg text-ink font-mono antialiased;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgb(255 255 255 / 0.035) 1px, transparent 0);
+    background-size: 8px 8px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  button,
+  .font-pixel {
+    font-family: var(--font-pixel);
+  }
+  ::selection {
+    background: var(--color-saved);
+    color: white;
+  }
+  input,
+  select,
+  textarea {
+    font-family: var(--font-mono);
+  }
+  input[type='date']::-webkit-calendar-picker-indicator {
+    filter: invert(0.8);
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px dashed var(--color-gold);
+    outline-offset: 3px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-panel-3) transparent;
+  }
+}
+
+@layer components {
+  .pixel-frame {
+    --frame: var(--color-edge);
+    margin: 4px;
+    box-shadow:
+      0 -4px 0 0 var(--frame),
+      0 4px 0 0 var(--frame),
+      -4px 0 0 0 var(--frame),
+      4px 0 0 0 var(--frame),
+      inset 4px 4px 0 0 rgb(255 255 255 / 0.05),
+      inset -4px -4px 0 0 rgb(0 0 0 / 0.22);
+  }
+  .pixel-frame-sm {
+    --frame: var(--color-edge);
+    margin: 2px;
+    box-shadow:
+      0 -2px 0 0 var(--frame),
+      0 2px 0 0 var(--frame),
+      -2px 0 0 0 var(--frame),
+      2px 0 0 0 var(--frame);
+  }
+
+  .panel {
+    position: relative;
+    background: var(--color-panel);
+    margin: 4px;
+    box-shadow:
+      0 -4px 0 0 var(--color-edge),
+      0 4px 0 0 var(--color-edge),
+      -4px 0 0 0 var(--color-edge),
+      4px 0 0 0 var(--color-edge),
+      inset 4px 4px 0 0 rgb(255 255 255 / 0.05),
+      inset -4px -4px 0 0 rgb(0 0 0 / 0.22);
+  }
+  .panel-inset {
+    background: var(--color-bg-deep);
+    margin: 2px;
+    box-shadow:
+      0 -2px 0 0 var(--color-edge),
+      0 2px 0 0 var(--color-edge),
+      -2px 0 0 0 var(--color-edge),
+      2px 0 0 0 var(--color-edge),
+      inset 2px 2px 0 0 rgb(0 0 0 / 0.35);
+  }
+
+  .pixel-btn {
+    --btn: var(--color-panel-3);
+    --btn-dark: var(--color-edge);
+    --btn-ink: var(--color-ink);
+    @apply relative inline-flex items-center justify-center gap-2 select-none font-pixel font-semibold tracking-wide
+      transition-transform duration-75 active:translate-y-[2px] disabled:opacity-50 disabled:pointer-events-none cursor-pointer;
+    margin: 2px;
+    color: var(--btn-ink);
+    background: var(--btn);
+    box-shadow:
+      0 -2px 0 0 var(--color-edge),
+      0 2px 0 0 var(--color-edge),
+      -2px 0 0 0 var(--color-edge),
+      2px 0 0 0 var(--color-edge),
+      inset 0 -4px 0 0 var(--btn-dark),
+      inset 2px 2px 0 0 rgb(255 255 255 / 0.18);
+  }
+  .pixel-btn:hover {
+    filter: brightness(1.1);
+  }
+  .pixel-btn:active {
+    box-shadow:
+      0 -2px 0 0 var(--color-edge),
+      0 2px 0 0 var(--color-edge),
+      -2px 0 0 0 var(--color-edge),
+      2px 0 0 0 var(--color-edge),
+      inset 0 -1px 0 0 var(--btn-dark),
+      inset 2px 2px 0 0 rgb(0 0 0 / 0.15);
+  }
+
+  .pixel-input {
+    @apply w-full px-3 py-2 text-sm text-ink placeholder:text-faint outline-none;
+    background: var(--color-bg-deep);
+    margin: 2px;
+    width: calc(100% - 4px);
+    box-shadow:
+      0 -2px 0 0 var(--color-edge),
+      0 2px 0 0 var(--color-edge),
+      -2px 0 0 0 var(--color-edge),
+      2px 0 0 0 var(--color-edge),
+      inset 2px 2px 0 0 rgb(0 0 0 / 0.35);
+  }
+  .pixel-input:focus {
+    box-shadow:
+      0 -2px 0 0 var(--color-gold),
+      0 2px 0 0 var(--color-gold),
+      -2px 0 0 0 var(--color-gold),
+      2px 0 0 0 var(--color-gold),
+      inset 2px 2px 0 0 rgb(0 0 0 / 0.35);
+  }
+  select.pixel-input {
+    appearance: none;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--color-muted) 50%),
+      linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+    background-position:
+      calc(100% - 16px) 55%,
+      calc(100% - 11px) 55%;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+    padding-right: 2rem;
+  }
+
+  .label {
+    @apply font-pixel text-xs uppercase tracking-widest text-muted;
+  }
+  .money {
+    @apply font-pixel tabular-nums;
+  }
+  .pixelated {
+    image-rendering: pixelated;
+    shape-rendering: crispEdges;
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    transform: translateY(8px) scale(0.98);
+    opacity: 0;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes float {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes shine {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+.animate-pop {
+  animation: pop-in 0.18s steps(4) both;
+}
+.animate-blink {
+  animation: blink 1s steps(1) infinite;
+}
+.animate-float {
+  animation: float 1.6s steps(2) infinite;
+}
+.xp-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 25%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent);
+  animation: shine 2.4s steps(12) infinite;
+}
+
+.recharts-cartesian-axis-tick-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.recharts-tooltip-cursor {
+  fill: rgb(255 255 255 / 0.04);
+}
+.recharts-surface:focus,
+.recharts-wrapper:focus,
+.recharts-sector:focus {
+  outline: none;
+}
+
+html[data-theme='forest'] {
+  --color-bg: #141f1a;
+  --color-bg-deep: #0d1612;
+  --color-panel: #1d2b24;
+  --color-panel-2: #25362d;
+  --color-panel-3: #2f4439;
+}
+html[data-theme='ocean'] {
+  --color-bg: #121b28;
+  --color-bg-deep: #0b121c;
+  --color-panel: #1a2638;
+  --color-panel-2: #213046;
+  --color-panel-3: #2a3c55;
+}
+html[data-theme='desert'] {
+  --color-bg: #211b13;
+  --color-bg-deep: #16120c;
+  --color-panel: #2d251a;
+  --color-panel-2: #392f21;
+  --color-panel-3: #463a29;
+}
+html[data-theme='volcano'] {
+  --color-bg: #22131a;
+  --color-bg-deep: #170c11;
+  --color-panel: #2f1a22;
+  --color-panel-2: #3c212b;
+  --color-panel-3: #4a2834;
+}
+html[data-theme='space'] {
+  --color-bg: #0f0e1f;
+  --color-bg-deep: #07071a;
+  --color-panel: #18163a;
+  --color-panel-2: #211e4a;
+  --color-panel-3: #2b275b;
+}
+html[data-theme='space'] body {
+  background-image:
+    radial-gradient(1px 1px at 20% 30%, #fff8 50%, transparent 51%),
+    radial-gradient(1px 1px at 70% 80%, #fff6 50%, transparent 51%),
+    radial-gradient(1px 1px at 45% 60%, #fff5 50%, transparent 51%),
+    radial-gradient(1px 1px at 85% 15%, #fff7 50%, transparent 51%);
+  background-size: 180px 180px;
+}
+html[data-theme='royal'] {
+  --color-bg: #1e1910;
+  --color-bg-deep: #14100a;
+  --color-panel: #2a2315;
+  --color-panel-2: #362d1b;
+  --color-panel-3: #453921;
+}
+
+.title-banner {
+  background: var(--color-bg-deep);
+  box-shadow:
+    0 -2px 0 var(--color-edge),
+    0 2px 0 var(--color-edge),
+    -2px 0 0 var(--color-edge),
+    2px 0 0 var(--color-edge);
+}
+
+@keyframes chest-idle {
+  0%,
+  80%,
+  100% {
+    transform: rotate(0);
+  }
+  85% {
+    transform: rotate(-4deg);
+  }
+  90% {
+    transform: rotate(4deg);
+  }
+  95% {
+    transform: rotate(-2deg);
+  }
+}
+@keyframes chest-shake {
+  0% {
+    transform: translate(0, 0) rotate(0);
+  }
+  20% {
+    transform: translate(-3px, 1px) rotate(-6deg);
+  }
+  40% {
+    transform: translate(3px, -1px) rotate(6deg);
+  }
+  60% {
+    transform: translate(-4px, 0) rotate(-8deg) scale(1.05);
+  }
+  80% {
+    transform: translate(4px, -2px) rotate(8deg) scale(1.08);
+  }
+  100% {
+    transform: translate(0, -4px) rotate(0) scale(1.12);
+  }
+}
+@keyframes flash {
+  0% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes rise {
+  0% {
+    transform: translateY(24px) scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: translateY(-6px) scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes spark {
+  0% {
+    transform: translate(0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--dx), var(--dy)) scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes bump {
+  50% {
+    transform: scale(1.25);
+  }
+}
+@keyframes glow {
+  50% {
+    filter: drop-shadow(0 0 10px var(--glow));
+  }
+}
+.chest-idle {
+  animation: chest-idle 2.6s steps(12) infinite;
+  transform-origin: 50% 90%;
+}
+.chest-shake {
+  animation: chest-shake 0.22s steps(5) infinite;
+  transform-origin: 50% 90%;
+}
+.chest-flash {
+  animation: flash 0.7s ease-out forwards;
+}
+.chest-rays {
+  background: repeating-conic-gradient(from 0deg, var(--glow) 0deg 10deg, transparent 10deg 30deg);
+  mask-image: radial-gradient(circle, #000 0%, transparent 68%);
+  animation: spin 9s linear infinite;
+  opacity: 0.55;
+}
+.chest-reveal {
+  animation: rise 0.55s steps(8) both;
+}
+.chest-spark {
+  animation: spark 0.9s steps(9) forwards;
+}
+.gem-bump {
+  animation: bump 0.4s steps(4);
+}
+.rarity-glow {
+  animation: glow 1.6s steps(8) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chest-idle,
+  .chest-shake,
+  .chest-rays,
+  .chest-spark,
+  .rarity-glow,
+  .animate-float {
+    animation: none;
+  }
+}
+
+@keyframes marker-tick { 0% { transform: scaleY(1.12); filter: brightness(1.6); } 100% { transform: none; filter: none; } }
+.marker-tick { animation: marker-tick 90ms steps(2) 1; }

@@ -1,0 +1,141 @@
+package handlers
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"xpense/internal/ai"
+	"xpense/internal/db"
+)
+
+type API struct {
+	Store *db.Store
+	Agent *ai.Agent
+	Auth  *Auth
+}
+
+type Options struct {
+	StaticDir  string
+	SetupToken string
+	TrustProxy bool
+}
+
+func NewRouter(store *db.Store, opt Options) http.Handler {
+	a := &API{Store: store, Agent: ai.New(store), Auth: NewAuth(opt.SetupToken)}
+	r := chi.NewRouter()
+	if opt.TrustProxy {
+		r.Use(proxyClientIP)
+	}
+	r.Use(middleware.Logger)
+	r.Use(middleware.Recoverer)
+	r.Use(securityHeaders)
+
+	r.Route("/api", func(r chi.Router) {
+		r.Use(middleware.NoCache)
+
+		r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		})
+		r.Route("/auth", func(r chi.Router) {
+			r.Use(middleware.Timeout(30 * time.Second))
+			r.Get("/status", a.authStatus)
+			r.Post("/setup", a.setupStart)
+			r.Post("/setup/confirm", a.setupFinish)
+			r.Post("/login", a.login)
+			r.Post("/logout", a.logout)
+		})
+
+		r.Group(func(r chi.Router) {
+			r.Use(a.requireAuth)
+			r.Use(middleware.Timeout(5 * time.Minute))
+			r.Post("/ai/chat", a.aiChat)
+			r.Post("/ai/test", a.testAI)
+			r.Get("/backup", a.exportDB)
+			r.Post("/backup", a.importDB)
+		})
+
+		r.Group(func(r chi.Router) {
+			r.Use(a.requireAuth)
+			r.Use(middleware.Timeout(30 * time.Second))
+			r.Use(middleware.Compress(5))
+			r.Get("/game", a.gameState)
+			r.Post("/game/chest", a.openChest)
+			r.Put("/game/equip", a.equip)
+			r.Get("/ai/config", a.getAIConfig)
+			r.Put("/ai/config", a.putAIConfig)
+			r.Get("/ai/messages", a.aiMessages)
+			r.Delete("/ai/messages", a.clearAIMessages)
+			r.Get("/summary", a.summary)
+			r.Get("/settings", a.getSettings)
+			r.Put("/settings", a.updateSettings)
+			r.Get("/analytics", a.analytics)
+
+			r.Route("/categories", func(r chi.Router) {
+				r.Get("/", a.listCategories)
+				r.Post("/", a.createCategory)
+				r.Put("/{id}", a.updateCategory)
+				r.Delete("/{id}", a.deleteCategory)
+			})
+
+			r.Route("/incomes", func(r chi.Router) {
+				r.Get("/", a.listIncomes)
+				r.Post("/", a.createIncome)
+				r.Get("/{id}", a.getIncome)
+				r.Put("/{id}", a.updateIncome)
+				r.Delete("/{id}", a.deleteIncome)
+				r.Post("/{id}/allocations", a.createAllocation)
+				r.Post("/{id}/allocations/bulk", a.createAllocationsBulk)
+			})
+
+			r.Route("/allocations", func(r chi.Router) {
+				r.Get("/", a.listAllocations)
+				r.Put("/{id}", a.updateAllocation)
+				r.Put("/{id}/paid", a.setAllocationPaid)
+				r.Delete("/{id}", a.deleteAllocation)
+			})
+
+			r.Route("/savings", func(r chi.Router) {
+				r.Get("/goals", a.listGoals)
+				r.Post("/goals", a.createGoal)
+				r.Get("/goals/{id}", a.getGoal)
+				r.Put("/goals/{id}", a.updateGoal)
+				r.Delete("/goals/{id}", a.deleteGoal)
+				r.Get("/goals/{id}/transactions", a.listGoalTransactions)
+				r.Post("/goals/{id}/transactions", a.createTransaction)
+				r.Get("/transactions", a.listAllTransactions)
+				r.Put("/transactions/{id}", a.updateTransaction)
+				r.Delete("/transactions/{id}", a.deleteTransaction)
+			})
+
+			r.Route("/templates", func(r chi.Router) {
+				r.Get("/", a.listTemplates)
+				r.Post("/", a.createTemplate)
+				r.Put("/{id}", a.updateTemplate)
+				r.Delete("/{id}", a.deleteTemplate)
+				r.Post("/{id}/apply", a.applyTemplate)
+			})
+		})
+
+		r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "не найдено"})
+		})
+	})
+
+	if opt.StaticDir != "" {
+		r.With(middleware.Compress(5)).Handle("/*", spaHandler(opt.StaticDir))
+	}
+	return r
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}

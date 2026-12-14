@@ -1,0 +1,146 @@
+import type {
+  Allocation,
+  AllocationInput,
+  Analytics,
+  Category,
+  CategoryInput,
+  Income,
+  IncomeInput,
+  SavingsGoal,
+  SavingsGoalInput,
+  SavingsTransaction,
+  Settings,
+  Summary,
+  Template,
+  TemplateInput,
+  TxKind,
+  AuthStatus,
+  SetupStart,
+  GameState,
+  ChestResult,
+  AIConfig,
+  AIMessage,
+} from './types'
+
+export const UNAUTHORIZED_EVENT = 'xpense:unauthorized'
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message)
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new ApiError('Сервер недоступен. Проверьте подключение.', 0)
+  }
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  let data: unknown = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = null
+  }
+  if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  if (!res.ok) {
+    const msg = (data as { error?: string } | null)?.error ?? `Ошибка запроса (${res.status})`
+    throw new ApiError(msg.charAt(0).toUpperCase() + msg.slice(1), res.status)
+  }
+  return data as T
+}
+
+const qs = (params: Record<string, string | number | undefined | null>) => {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v))
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+export const api = {
+  summary: () => request<Summary>('GET', '/summary'),
+  settings: () => request<Settings>('GET', '/settings'),
+  updateSettings: (s: Settings) => request<Settings>('PUT', '/settings', s),
+
+  categories: () => request<Category[]>('GET', '/categories'),
+  createCategory: (c: CategoryInput) => request<Category>('POST', '/categories', c),
+  updateCategory: (id: number, c: CategoryInput) => request<Category>('PUT', `/categories/${id}`, c),
+  deleteCategory: (id: number) => request<void>('DELETE', `/categories/${id}`),
+
+  incomes: (from?: string, to?: string) => request<Income[]>('GET', `/incomes${qs({ from, to })}`),
+  createIncome: (i: IncomeInput) => request<Income>('POST', '/incomes', i),
+  updateIncome: (id: number, i: IncomeInput) => request<Income>('PUT', `/incomes/${id}`, i),
+  deleteIncome: (id: number) => request<void>('DELETE', `/incomes/${id}`),
+
+  createAllocation: (incomeId: number, a: AllocationInput) =>
+    request<Allocation>('POST', `/incomes/${incomeId}/allocations`, a),
+  createAllocations: (incomeId: number, items: AllocationInput[]) =>
+    request<Allocation[]>('POST', `/incomes/${incomeId}/allocations/bulk`, { items }),
+  allocations: (f: { kind?: string; paid?: number; category_id?: number | null; q?: string; from?: string; to?: string; limit?: number }) =>
+    request<Allocation[]>('GET', `/allocations${qs(f)}`),
+  updateAllocation: (id: number, a: AllocationInput) => request<Allocation>('PUT', `/allocations/${id}`, a),
+  setPaid: (id: number, paid: boolean) => request<Allocation>('PUT', `/allocations/${id}/paid`, { paid }),
+  deleteAllocation: (id: number) => request<void>('DELETE', `/allocations/${id}`),
+
+  goals: () => request<SavingsGoal[]>('GET', '/savings/goals'),
+  createGoal: (g: SavingsGoalInput) => request<SavingsGoal>('POST', '/savings/goals', g),
+  updateGoal: (id: number, g: SavingsGoalInput) => request<SavingsGoal>('PUT', `/savings/goals/${id}`, g),
+  deleteGoal: (id: number) => request<void>('DELETE', `/savings/goals/${id}`),
+  goalTransactions: (id: number) => request<SavingsTransaction[]>('GET', `/savings/goals/${id}/transactions`),
+  recentTransactions: (limit = 20) => request<SavingsTransaction[]>('GET', `/savings/transactions${qs({ limit })}`),
+  createTransaction: (goalId: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
+    request<SavingsTransaction>('POST', `/savings/goals/${goalId}/transactions`, t),
+  updateTransaction: (id: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
+    request<SavingsTransaction>('PUT', `/savings/transactions/${id}`, t),
+  deleteTransaction: (id: number) => request<void>('DELETE', `/savings/transactions/${id}`),
+
+  templates: () => request<Template[]>('GET', '/templates'),
+  createTemplate: (t: TemplateInput) => request<Template>('POST', '/templates', t),
+  updateTemplate: (id: number, t: TemplateInput) => request<Template>('PUT', `/templates/${id}`, t),
+  deleteTemplate: (id: number) => request<void>('DELETE', `/templates/${id}`),
+
+  analytics: (p: { income_id?: number; from?: string; to?: string }) => request<Analytics>('GET', `/analytics${qs(p)}`),
+  applyTemplate: (id: number, incomeId: number) => request<Allocation[]>('POST', `/templates/${id}/apply`, { income_id: incomeId }),
+
+  authStatus: () => request<AuthStatus>('GET', '/auth/status'),
+  setupStart: (phone: string, setup_token: string) => request<SetupStart>('POST', '/auth/setup', { phone, setup_token }),
+  setupConfirm: (pending_id: string, code: string) => request<AuthStatus>('POST', '/auth/setup/confirm', { pending_id, code }),
+  login: (phone: string, code: string) => request<AuthStatus>('POST', '/auth/login', { phone, code }),
+  logout: () => request<void>('POST', '/auth/logout'),
+
+  game: () => request<GameState>('GET', '/game'),
+  openChest: () => request<ChestResult>('POST', '/game/chest'),
+  equip: (item_id: string) => request<void>('PUT', '/game/equip', { item_id }),
+
+  aiConfig: () => request<AIConfig>('GET', '/ai/config'),
+  saveAIConfig: (c: { base_url: string; model: string; system_prompt: string; api_key?: string }) => request<AIConfig>('PUT', '/ai/config', c),
+  testAI: () => request<{ reply: string }>('POST', '/ai/test'),
+  aiMessages: () => request<AIMessage[]>('GET', '/ai/messages'),
+  clearAI: () => request<void>('DELETE', '/ai/messages'),
+  aiChat: (message: string) => request<{ messages: AIMessage[]; changed: boolean }>('POST', '/ai/chat', { message }),
+
+  importBackup: async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    let res: Response
+    try {
+      res = await fetch('/api/backup', { method: 'POST', body: fd })
+    } catch {
+      throw new ApiError('Сервер недоступен. Проверьте подключение.', 0)
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null
+      throw new ApiError(data?.error ?? `Ошибка загрузки (${res.status})`, res.status)
+    }
+  },
+}

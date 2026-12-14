@@ -1,0 +1,11 @@
+.idea/
+/data/
+*.db
+*.db-shm
+*.db-wal
+/xpense
+web/node_modules/
+web/dist/
+*.pdf
+/scripts/personal/
+web/.vitest/

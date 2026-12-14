@@ -1,0 +1,17 @@
+services:
+  xpense:
+    build: .
+    image: xpense:latest
+    container_name: xpense
+    restart: unless-stopped
+    ports:
+      - "${XPENSE_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+      XPENSE_SETUP_TOKEN: ${XPENSE_SETUP_TOKEN:-}
+      XPENSE_TRUST_PROXY: ${XPENSE_TRUST_PROXY:-0}
+    volumes:
+      - xpense-data:/data
+
+volumes:
+  xpense-data:
