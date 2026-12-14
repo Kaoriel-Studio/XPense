@@ -48,15 +48,15 @@ export function TemplatesView({ params }: { params: URLSearchParams }) {
       ) : (
         <div className="mb-6 grid gap-4 md:grid-cols-2">
           {templates.map((t) => (
-            <article key={t.id} className="panel flex flex-col p-4">
+            <article key={t.id} className="panel flex min-w-0 flex-col p-4">
               <header className="mb-3 flex items-start justify-between gap-2">
-                <div>
+                <div className="min-w-0">
                   <h3 className="text-lg font-semibold">{t.name}</h3>
                   <p className="text-xs text-muted">
                     {t.items.length} {plural(t.items.length, 'пункт', 'пункта', 'пунктов')} · <span className="money text-gold">{money(t.total)}</span>
                   </p>
                 </div>
-                <div className="flex">
+                <div className="flex shrink-0">
                   <IconButton icon="pencil" label="Редактировать шаблон" onClick={() => setDialog({ type: 'editTemplate', template: t })} />
                   <IconButton icon="trash" label="Удалить шаблон" onClick={() => setDialog({ type: 'deleteTemplate', template: t })} />
                 </div>
@@ -76,14 +76,12 @@ export function TemplatesView({ params }: { params: URLSearchParams }) {
                       )}
                       <span className="min-w-0 flex-1 truncate">
                         {it.title || `В накопления: ${goal?.name ?? '—'}`}
-                        {it.group_name && <span className="text-faint"> · {it.group_name}</span>}
+                        {it.group_name && <span className="hidden text-faint sm:inline"> · {it.group_name}</span>}
                       </span>
-                      {it.kind === 'savings' ? (
-                        <Badge color={COLORS.saved}>{goal?.name ?? 'Накопления'}</Badge>
-                      ) : (
-                        cat && <Badge color={cat.color}>{cat.name}</Badge>
-                      )}
-                      <span className={`money w-24 text-right ${it.fill_rest ? 'font-pixel text-xs text-remain' : 'text-muted'}`}>{it.fill_rest ? 'остаток' : it.amount ? money(it.amount) : '—'}</span>
+                      <span className="hidden max-w-[40%] min-w-0 sm:inline-flex">
+                        {it.kind === 'savings' ? <Badge color={COLORS.saved}>{goal?.name ?? 'Накопления'}</Badge> : cat && <Badge color={cat.color}>{cat.name}</Badge>}
+                      </span>
+                      <span className={`money shrink-0 text-right sm:w-24 ${it.fill_rest ? 'font-pixel text-xs text-remain' : 'text-muted'}`}>{it.fill_rest ? 'остаток' : it.amount ? money(it.amount) : '—'}</span>
                     </li>
                   )
                 })}

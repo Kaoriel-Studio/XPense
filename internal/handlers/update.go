@@ -32,7 +32,7 @@ func (a *API) requestUpdate(action string) http.HandlerFunc {
 			return
 		}
 		if action == update.ActionApply && a.BackupDir != "" {
-			if err := a.Store.Snapshot(r.Context(), a.BackupDir); err != nil {
+			if err := a.Budgets.Snapshot(r.Context(), a.BackupDir); err != nil {
 				writeError(w, r, err)
 				return
 			}

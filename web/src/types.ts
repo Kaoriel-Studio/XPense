@@ -206,11 +206,58 @@ export interface TemplateInput {
 
 export type Settings = Record<string, string>
 
+export interface User {
+  id: number
+  name: string
+  phone: string
+  is_admin: boolean
+  created_at: string
+}
+
+export interface FamilyMember {
+  id: number
+  name: string
+  phone: string
+  role: 'owner' | 'member'
+  joined_at: string
+}
+
+export interface Family {
+  id: number
+  name: string
+  role: 'owner' | 'member'
+  members: FamilyMember[]
+}
+
+export interface FamilyResponse {
+  family: Family | null
+}
+
 export interface AuthStatus {
   setup_required: boolean
   authenticated: boolean
   setup_token_required: boolean
   phone?: string
+  user?: User
+  family: Family | null
+}
+
+export interface InviteInfo {
+  kind: 'register' | 'family' | 'reset'
+  family_name: string
+  user_name: string
+  invited_by: string
+  expires_at: string
+}
+
+export interface InviteLink {
+  token: string
+  expires_at: string
+}
+
+export interface AdminUser extends User {
+  family_name: string
+  active: boolean
 }
 
 export interface SetupStart {
@@ -296,6 +343,7 @@ export interface AIMessage {
   content: string
   tool_calls: string
   tool_call_id: string
+  author: string
   created_at: string
 }
 

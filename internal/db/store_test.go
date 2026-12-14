@@ -266,7 +266,11 @@ func TestShortTermGoalsAndTxEdit(t *testing.T) {
 func TestExportImport(t *testing.T) {
 	ctx := context.Background()
 	a := newStore(t)
-	if _, err := a.CreateUser(ctx, "+79990000000", "SECRET", 1); err != nil {
+	admin, err := a.Enroll(ctx, Enrollment{Phone: "+79990000000", Secret: "SECRET", Step: 1, AsAdmin: true}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.CreateFamily(ctx, admin.ID, "Тайная семья"); err != nil {
 		t.Fatal(err)
 	}
 	inc, _ := a.CreateIncome(ctx, models.IncomeInput{Title: "ЗП", Amount: 100000, Date: "2026-12-14"})
@@ -280,7 +284,7 @@ func TestExportImport(t *testing.T) {
 	}
 
 	b := newStore(t)
-	if _, err := b.CreateUser(ctx, "+71110000000", "OTHER", 1); err != nil {
+	if _, err := b.Enroll(ctx, Enrollment{Phone: "+71110000000", Secret: "OTHER", Step: 1, AsAdmin: true}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.CreateIncome(ctx, models.IncomeInput{Title: "старое", Amount: 5, Date: "2026-01-01"}); err != nil {
@@ -298,6 +302,10 @@ func TestExportImport(t *testing.T) {
 	}
 	if _, err := b.UserByPhone(ctx, "+79990000000"); err == nil {
 		t.Fatal("account leaked through backup")
+	}
+	var families int
+	if err := b.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM families`).Scan(&families); err != nil || families != 0 {
+		t.Fatalf("families leaked through backup: %d %v", families, err)
 	}
 	if err := b.Import(ctx, strings.NewReader(strings.Repeat("x", 2000))); err == nil {
 		t.Fatal("garbage accepted")

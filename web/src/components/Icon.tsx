@@ -106,11 +106,19 @@ import {
   WarningDiamond,
   Wifi,
   Zap,
+  Link,
+  UserPlus,
+  UserX,
+  Server,
 } from 'pixelarticons/react'
 
 type SvgIcon = ComponentType<SVGProps<SVGSVGElement>>
 
 const ICONS: Record<string, SvgIcon> = {
+  link: Link,
+  'user-plus': UserPlus,
+  'user-x': UserX,
+  server: Server,
   analytics: Analytics,
   'arrow-right': ArrowRight,
   undo: Undo,

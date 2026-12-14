@@ -12,7 +12,7 @@ import (
 )
 
 func (a *API) gameState(w http.ResponseWriter, r *http.Request) {
-	st, err := a.Store.Game(r.Context(), time.Now())
+	st, err := a.store(r).Game(r.Context(), time.Now())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -21,7 +21,7 @@ func (a *API) gameState(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) openChest(w http.ResponseWriter, r *http.Request) {
-	res, err := a.Store.OpenChest(r.Context())
+	res, err := a.store(r).OpenChest(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -37,7 +37,7 @@ func (a *API) equip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Store.Equip(r.Context(), in.ItemID); err != nil {
+	if err := a.store(r).Equip(r.Context(), in.ItemID); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -50,7 +50,7 @@ func (a *API) exportDB(w http.ResponseWriter, r *http.Request) {
 	name := fmt.Sprintf("xpense-%s.db", time.Now().Format("2006-01-02-1504"))
 	w.Header().Set("Content-Type", "application/vnd.sqlite3")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	if err := a.Store.Export(r.Context(), w); err != nil {
+	if err := a.store(r).Export(r.Context(), w); err != nil {
 		writeError(w, r, err)
 	}
 }
@@ -68,7 +68,7 @@ func (a *API) importDB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	if err := a.Store.Import(r.Context(), file); err != nil {
+	if err := a.store(r).Import(r.Context(), file); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -86,7 +86,7 @@ type aiConfigView struct {
 }
 
 func (a *API) getAIConfig(w http.ResponseWriter, r *http.Request) {
-	c, err := a.Store.AIConfig(r.Context())
+	c, err := a.store(r).AIConfig(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -120,7 +120,7 @@ func (a *API) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	if prompt == strings.TrimSpace(ai.DefaultSystemPrompt) {
 		prompt = ""
 	}
-	if err := a.Store.SaveAIConfig(r.Context(), db.AIConfig{BaseURL: in.BaseURL, Model: in.Model, SystemPrompt: prompt}, in.APIKey); err != nil {
+	if err := a.store(r).SaveAIConfig(r.Context(), db.AIConfig{BaseURL: in.BaseURL, Model: in.Model, SystemPrompt: prompt}, in.APIKey, userFrom(r).IsAdmin); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -128,7 +128,7 @@ func (a *API) putAIConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) testAI(w http.ResponseWriter, r *http.Request) {
-	reply, err := a.Agent.Test(r.Context())
+	reply, err := a.agent(r).Test(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -137,7 +137,7 @@ func (a *API) testAI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) aiMessages(w http.ResponseWriter, r *http.Request) {
-	msgs, err := a.Store.AIMessages(r.Context(), 0, 200)
+	msgs, err := a.store(r).AIMessages(r.Context(), 0, 200)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -146,7 +146,7 @@ func (a *API) aiMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) clearAIMessages(w http.ResponseWriter, r *http.Request) {
-	if err := a.Store.ClearAIMessages(r.Context()); err != nil {
+	if err := a.store(r).ClearAIMessages(r.Context()); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -161,7 +161,7 @@ func (a *API) aiChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	res, err := a.Agent.Chat(r.Context(), in.Message)
+	res, err := a.agent(r).Chat(r.Context(), in.Message)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -182,7 +182,7 @@ func (a *API) applyTemplate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	created, err := a.Store.ApplyTemplate(r.Context(), id, in.IncomeID)
+	created, err := a.store(r).ApplyTemplate(r.Context(), id, in.IncomeID)
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -11,3 +11,4 @@ web/dist/
 web/.vitest/
 .env
 deploy/state/
+web/tsconfig.tsbuildinfo

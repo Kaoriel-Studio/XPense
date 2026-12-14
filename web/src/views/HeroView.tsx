@@ -429,7 +429,7 @@ function ChestModal({ onClose, onDone, onEquip }: { onClose: () => void; onDone:
   const showTape = phase !== 'ready'
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex overflow-y-auto bg-black/90 p-3" role="dialog" aria-modal="true" aria-label="Открытие сундука">
+    <div className="fixed inset-0 z-[70] flex overflow-y-auto overscroll-contain bg-bg-deep/[0.97] px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-label="Открытие сундука">
       <div className="relative m-auto flex w-full max-w-3xl flex-col items-center gap-4 py-6 text-center" style={{ ['--glow' as string]: rarity.color }}>
         <div className="flex w-full items-center justify-between gap-2">
           <span className="flex items-center gap-2 font-pixel text-lg">

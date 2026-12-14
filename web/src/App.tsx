@@ -12,6 +12,9 @@ import { TemplatesView } from './views/TemplatesView'
 import { HeroView } from './views/HeroView'
 import { AssistantView } from './views/AssistantView'
 import { AuthGate } from './components/AuthScreen'
+import { FamilyView } from './views/FamilyView'
+import { AdminView } from './views/AdminView'
+import { useSession } from './lib/session'
 
 const AnalyticsView = lazy(() => import('./views/AnalyticsView').then((m) => ({ default: m.AnalyticsView })))
 
@@ -57,6 +60,12 @@ function Screen() {
       case 'assistant':
         body = <AssistantView />
         break
+      case 'family':
+        body = <FamilyView />
+        break
+      case 'admin':
+        body = <AdminView />
+        break
       case 'templates':
         body = <TemplatesView key={key} params={route.params} />
         break
@@ -67,12 +76,19 @@ function Screen() {
   return <Layout route={route.name}>{body}</Layout>
 }
 
+function Budget() {
+  const { budget, family } = useSession()
+  return (
+    <DataProvider key={budget === 'family' ? `family-${family?.id}` : 'personal'}>
+      <Screen />
+    </DataProvider>
+  )
+}
+
 export default function App() {
   return (
     <AuthGate>
-      <DataProvider>
-        <Screen />
-      </DataProvider>
+      <Budget />
     </AuthGate>
   )
 }

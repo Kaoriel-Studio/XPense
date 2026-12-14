@@ -37,13 +37,15 @@ type message struct {
 }
 
 type Agent struct {
-	Store  *db.Store
-	Client *http.Client
-	Now    func() time.Time
+	Store   *db.Store
+	Client  *http.Client
+	Now     func() time.Time
+	Author  string
+	Members []string
 }
 
 func New(store *db.Store) *Agent {
-	return &Agent{Store: store, Client: &http.Client{Timeout: 120 * time.Second}, Now: time.Now}
+	return &Agent{Store: store, Client: TrustedClient, Now: time.Now}
 }
 
 var ErrNotConfigured = models.Invalid("помощник не настроен — укажите адрес API и модель")
@@ -63,7 +65,11 @@ func (a *Agent) complete(ctx context.Context, cfg db.AIConfig, msgs []message, w
 	if cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
-	res, err := a.Client.Do(req)
+	client := a.Client
+	if !cfg.AllowPrivate {
+		client = PublicClient
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return message{}, models.Invalid("не удалось связаться с API: %v", err)
 	}
@@ -127,7 +133,11 @@ func EffectivePrompt(cfg db.AIConfig) string {
 
 func (a *Agent) systemPrompt(ctx context.Context, cfg db.AIConfig) string {
 	settings, _ := a.Store.GetSettings(ctx)
-	return fmt.Sprintf("%s\n\nContext:\n- Today: %s\n- Currency: %s", EffectivePrompt(cfg), a.Now().Format("2006-01-02"), settings["currency"])
+	prompt := fmt.Sprintf("%s\n\nContext:\n- Today: %s\n- Currency: %s", EffectivePrompt(cfg), a.Now().Format("2006-01-02"), settings["currency"])
+	if len(a.Members) > 0 {
+		prompt += fmt.Sprintf("\n- This is a shared family budget. Members: %s. Each user message starts with the author's name in square brackets; any member may change the budget.", strings.Join(a.Members, ", "))
+	}
+	return prompt
 }
 
 func history(stored []db.AIMessage) []message {
@@ -157,6 +167,9 @@ func history(stored []db.AIMessage) []message {
 			}
 		}
 		msg := message{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
+		if m.Role == "user" && m.Author != "" {
+			msg.Content = "[" + m.Author + "] " + m.Content
+		}
 		if m.ToolCalls != "" {
 			if err := json.Unmarshal([]byte(m.ToolCalls), &msg.ToolCalls); err != nil {
 				continue
@@ -198,7 +211,7 @@ func (a *Agent) Chat(ctx context.Context, text string) (Result, error) {
 	if cfg.BaseURL == "" || cfg.Model == "" {
 		return res, ErrNotConfigured
 	}
-	firstID, err := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "user", Content: text})
+	firstID, err := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "user", Content: text, Author: a.Author})
 	if err != nil {
 		return res, err
 	}

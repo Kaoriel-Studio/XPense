@@ -107,7 +107,7 @@ export function Empty({ icon, title, children }: { icon: string; title: string; 
 export function Badge({ color, icon, children }: { color?: string | null; icon?: string | null; children: ReactNode }) {
   return (
     <span
-      className="inline-flex max-w-full items-center gap-1 px-1.5 py-0.5 font-pixel text-[11px] leading-none"
+      className="inline-flex max-w-full min-w-0 shrink items-center gap-1 px-1.5 py-0.5 font-pixel text-[11px] leading-none"
       style={{ background: `${color ?? '#64748b'}26`, color: color ?? '#94a3b8', boxShadow: `inset 0 0 0 1px ${color ?? '#64748b'}66` }}
     >
       {icon && <Icon name={icon} size={12} />}
@@ -186,7 +186,7 @@ export function Modal({ open, onClose, title, icon, children, footer, wide = fal
     window.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    ref.current?.querySelector<HTMLElement>('input, select, textarea')?.focus()
+    if (window.matchMedia('(pointer: fine)').matches) ref.current?.querySelector<HTMLElement>('input, select, textarea')?.focus()
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
@@ -194,7 +194,7 @@ export function Modal({ open, onClose, title, icon, children, footer, wide = fal
   }, [open])
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-2 sm:items-center sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-black/70 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`panel animate-pop flex max-h-[92dvh] w-full flex-col ${wide ? 'max-w-3xl' : 'max-w-lg'}`}>
         <header className="flex shrink-0 items-center justify-between gap-2 border-b-4 border-edge bg-panel-2 px-4 py-3">
           <h2 className="flex min-w-0 items-center gap-2 text-lg font-semibold">
@@ -203,8 +203,8 @@ export function Modal({ open, onClose, title, icon, children, footer, wide = fal
           </h2>
           <IconButton icon="close" label="Закрыть" onClick={onClose} />
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-        {footer && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t-4 border-edge bg-panel-2 px-4 py-3">{footer}</footer>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{children}</div>
+        {footer && <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t-4 border-edge bg-panel-2 px-4 py-3 max-sm:[&>*]:flex-1">{footer}</footer>}
       </div>
     </div>,
     document.body,
@@ -259,7 +259,7 @@ export function FormError({ message }: { message: string | null }) {
 
 export function Toggle<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string; icon?: string }[]; onChange: (v: T) => void }) {
   return (
-    <div className="panel-inset inline-flex gap-1 p-1" role="radiogroup">
+    <div className="panel-inset inline-flex max-w-full gap-1 overflow-x-auto overscroll-x-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="radiogroup">
       {options.map((o) => (
         <button
           key={o.value}
@@ -267,7 +267,7 @@ export function Toggle<T extends string>({ value, options, onChange }: { value: 
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`flex cursor-pointer items-center gap-1.5 px-3 py-1.5 font-pixel text-sm transition-colors active:translate-y-[1px] ${
+          className={`flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 font-pixel text-sm whitespace-nowrap transition-colors active:translate-y-[1px] ${
             value === o.value ? 'bg-gold text-[#1b1408] shadow-[inset_0_-3px_0_var(--color-gold-dark)]' : 'text-muted hover:text-ink'
           }`}
         >

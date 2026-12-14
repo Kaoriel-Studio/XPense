@@ -180,6 +180,35 @@ CREATE TABLE ai_messages (
 	created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 `,
+	`
+ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1));
+UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users);
+CREATE TABLE families (
+	id         INTEGER PRIMARY KEY,
+	name       TEXT NOT NULL,
+	created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE TABLE family_members (
+	user_id   INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+	family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+	role      TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+	joined_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX idx_family_members_family ON family_members(family_id);
+CREATE TABLE invites (
+	token_hash TEXT PRIMARY KEY,
+	kind       TEXT NOT NULL CHECK (kind IN ('register', 'family', 'reset')),
+	family_id  INTEGER REFERENCES families(id) ON DELETE CASCADE,
+	user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+	created_by INTEGER REFERENCES users(id) ON DELETE CASCADE,
+	expires_at TEXT NOT NULL,
+	created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+ALTER TABLE ai_messages ADD COLUMN author TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_config ADD COLUMN allow_private INTEGER NOT NULL DEFAULT 0 CHECK (allow_private IN (0, 1));
+UPDATE ai_config SET allow_private = 1 WHERE base_url <> '';
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -99,14 +99,14 @@ export function IncomeCard({ income, defaultOpen = false }: { income: Income; de
           </div>
           {income.note && <p className="mt-3 text-xs text-muted">«{income.note}»</p>}
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button size="sm" variant="gold" icon="plus" onClick={() => setDialog({ type: 'alloc', kind: 'expense' })}>
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            <Button size="sm" variant="gold" icon="plus" className="w-full sm:w-auto" onClick={() => setDialog({ type: 'alloc', kind: 'expense' })}>
               Статья
             </Button>
-            <Button size="sm" variant="purple" icon="archive" onClick={() => setDialog({ type: 'alloc', kind: 'savings' })}>
+            <Button size="sm" variant="purple" icon="archive" className="w-full sm:w-auto" onClick={() => setDialog({ type: 'alloc', kind: 'savings' })}>
               В накопления
             </Button>
-            <Button size="sm" icon="copy" onClick={() => setDialog({ type: 'template' })} disabled={full}>
+            <Button size="sm" icon="copy" className="col-span-2 w-full sm:w-auto" onClick={() => setDialog({ type: 'template' })} disabled={full}>
               Шаблон
             </Button>
           </div>

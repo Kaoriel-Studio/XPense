@@ -7,14 +7,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"xpense/internal/ai"
 	"xpense/internal/db"
 	"xpense/internal/update"
 )
 
 type API struct {
-	Store     *db.Store
-	Agent     *ai.Agent
+	Core      *db.Store
+	Budgets   *db.Budgets
 	Auth      *Auth
 	Updater   update.Updater
 	BackupDir string
@@ -28,10 +27,10 @@ type Options struct {
 	BackupDir  string
 }
 
-func NewRouter(store *db.Store, opt Options) http.Handler {
+func NewRouter(budgets *db.Budgets, opt Options) http.Handler {
 	a := &API{
-		Store:     store,
-		Agent:     ai.New(store),
+		Core:      budgets.Core,
+		Budgets:   budgets,
 		Auth:      NewAuth(opt.SetupToken),
 		Updater:   update.Updater{Dir: opt.UpdateDir},
 		BackupDir: opt.BackupDir,
@@ -57,10 +56,39 @@ func NewRouter(store *db.Store, opt Options) http.Handler {
 			r.Post("/setup/confirm", a.setupFinish)
 			r.Post("/login", a.login)
 			r.Post("/logout", a.logout)
+			r.Get("/invite/{token}", a.inviteInfo)
 		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireAuth)
+			r.Use(middleware.Timeout(30 * time.Second))
+			r.Put("/me", a.updateMe)
+			r.Route("/family", func(r chi.Router) {
+				r.Get("/", a.getFamily)
+				r.Post("/", a.createFamily)
+				r.Put("/", a.renameFamily)
+				r.Delete("/", a.dissolveFamily)
+				r.Post("/join", a.joinFamily)
+				r.Post("/leave", a.leaveFamily)
+				r.Post("/invite", a.createFamilyInvite)
+				r.Delete("/invite", a.revokeFamilyInvite)
+				r.Delete("/members/{id}", a.removeMember)
+			})
+			r.Route("/admin", func(r chi.Router) {
+				r.Use(a.requireAdmin)
+				r.Get("/users", a.listUsers)
+				r.Post("/invites", a.createUserInvite)
+				r.Post("/users/{id}/reset", a.resetUserLogin)
+				r.Delete("/users/{id}", a.deleteUser)
+				r.Get("/update", a.updateStatus)
+				r.Post("/update/check", a.requestUpdate(update.ActionCheck))
+				r.Post("/update/apply", a.requestUpdate(update.ActionApply))
+			})
+		})
+
+		r.Group(func(r chi.Router) {
+			r.Use(a.requireAuth)
+			r.Use(a.withBudget)
 			r.Use(middleware.Timeout(5 * time.Minute))
 			r.Post("/ai/chat", a.aiChat)
 			r.Post("/ai/test", a.testAI)
@@ -70,11 +98,9 @@ func NewRouter(store *db.Store, opt Options) http.Handler {
 
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireAuth)
+			r.Use(a.withBudget)
 			r.Use(middleware.Timeout(30 * time.Second))
 			r.Use(middleware.Compress(5))
-			r.Get("/update", a.updateStatus)
-			r.Post("/update/check", a.requestUpdate(update.ActionCheck))
-			r.Post("/update/apply", a.requestUpdate(update.ActionApply))
 			r.Get("/game", a.gameState)
 			r.Post("/game/chest", a.openChest)
 			r.Put("/game/equip", a.equip)

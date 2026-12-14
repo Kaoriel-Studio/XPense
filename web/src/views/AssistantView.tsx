@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import type { AIConfig, AIMessage, AIToolCall } from '../types'
 import { errorMessage, useData } from '../lib/store'
+import { personName, useSession } from '../lib/session'
 import { Icon } from '../components/Icon'
 import { Button, Field, FormError, IconButton, PageHeader, Panel, Spinner } from '../components/ui'
 
@@ -40,6 +41,8 @@ const SUGGESTIONS = [
 
 export function AssistantView() {
   const { refresh } = useData()
+  const session = useSession()
+  const me = session.family && session.budget === 'family' ? personName(session.user) : ''
   const [config, setConfig] = useState<AIConfig | null>(null)
   const [showConfig, setShowConfig] = useState(false)
   const [messages, setMessages] = useState<AIMessage[] | null>(null)
@@ -140,10 +143,10 @@ export function AssistantView() {
                 )}
               </div>
             )}
-            {messages.map((m) => (m.role === 'tool' ? null : <Bubble key={m.id} m={m} results={results} />))}
+            {messages.map((m) => (m.role === 'tool' ? null : <Bubble key={m.id} m={m} results={results} me={me} />))}
             {pending && (
               <>
-                <Bubble m={{ id: -1, role: 'user', content: pending, tool_calls: '', tool_call_id: '', created_at: '' }} results={results} />
+                <Bubble m={{ id: -1, role: 'user', content: pending, tool_calls: '', tool_call_id: '', author: me, created_at: '' }} results={results} me={me} />
                 <div className="flex items-center gap-2 text-sm text-muted">
                   <Icon name="robot" size={18} className="text-gold" />
                   <span className="animate-blink">думает…</span>
@@ -186,14 +189,17 @@ export function AssistantView() {
   )
 }
 
-function Bubble({ m, results }: { m: AIMessage; results: Map<string, string> }) {
+function Bubble({ m, results, me }: { m: AIMessage; results: Map<string, string>; me: string }) {
   const calls: AIToolCall[] = m.tool_calls ? JSON.parse(m.tool_calls) : []
-  if (m.role === 'user')
+  if (m.role === 'user') {
+    const mine = !m.author || m.author === me
     return (
-      <div className="flex justify-end">
-        <div className="max-w-[85%] bg-saved-dark px-3 py-2 text-sm whitespace-pre-wrap text-white">{m.content}</div>
+      <div className={`flex flex-col gap-0.5 ${mine ? 'items-end' : 'items-start'}`}>
+        {m.author && !mine && <span className="px-1 text-[11px] text-muted">{m.author}</span>}
+        <div className={`max-w-[85%] px-3 py-2 text-sm break-words whitespace-pre-wrap ${mine ? 'bg-saved-dark text-white' : 'bg-panel-3 text-ink'}`}>{m.content}</div>
       </div>
     )
+  }
   return (
     <div className="flex gap-2">
       <Icon name="robot" size={20} className="mt-1 text-gold" />

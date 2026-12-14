@@ -4,15 +4,18 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"rsc.io/qr"
 
 	"xpense/internal/auth"
+	"xpense/internal/db"
 	"xpense/internal/models"
 )
 
@@ -27,8 +30,9 @@ const (
 )
 
 type pendingSetup struct {
-	phone, secret string
-	expires       time.Time
+	name, phone, secret, invite string
+	asAdmin                     bool
+	expires                     time.Time
 }
 
 type limiter struct {
@@ -131,25 +135,68 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, exp 
 	})
 }
 
+type statusView struct {
+	SetupRequired      bool       `json:"setup_required"`
+	Authenticated      bool       `json:"authenticated"`
+	SetupTokenRequired bool       `json:"setup_token_required"`
+	Phone              string     `json:"phone,omitempty"`
+	User               *db.User   `json:"user,omitempty"`
+	Family             *db.Family `json:"family"`
+}
+
+func (a *API) status(r *http.Request, u *db.User) (statusView, error) {
+	ready, err := a.Core.AdminReady(r.Context())
+	if err != nil {
+		return statusView{}, err
+	}
+	out := statusView{SetupRequired: !ready, SetupTokenRequired: a.Auth.SetupToken != ""}
+	if u == nil {
+		if c, err := r.Cookie(sessionCookie); err == nil {
+			if su, err := a.Core.SessionUser(r.Context(), c.Value, time.Now()); err == nil {
+				u = &su
+			}
+		}
+	}
+	if u != nil {
+		out.Authenticated, out.User, out.Phone = true, u, u.Phone
+		if out.Family, err = a.Core.FamilyOf(r.Context(), u.ID); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
 func (a *API) authStatus(w http.ResponseWriter, r *http.Request) {
-	has, err := a.Store.HasUser(r.Context())
+	out, err := a.status(r, nil)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	out := map[string]any{"setup_required": !has, "authenticated": false, "setup_token_required": a.Auth.SetupToken != ""}
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		if phone, err := a.Store.SessionUser(r.Context(), c.Value, time.Now()); err == nil {
-			out["authenticated"], out["phone"] = true, phone
-		}
-	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) inviteInfo(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	ip := clientIP(r)
+	if a.Auth.lim.blocked(ip, now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "слишком много попыток — подождите 15 минут"})
+		return
+	}
+	inv, err := a.Core.Invite(r.Context(), chi.URLParam(r, "token"), now)
+	if err != nil {
+		a.Auth.lim.fail(ip, now)
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, inv)
 }
 
 func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Name       string `json:"name"`
 		Phone      string `json:"phone"`
 		SetupToken string `json:"setup_token"`
+		Invite     string `json:"invite"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, r, err)
@@ -161,25 +208,50 @@ func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "слишком много попыток — подождите 15 минут"})
 		return
 	}
-	if a.Auth.SetupToken != "" && subtle.ConstantTimeCompare([]byte(in.SetupToken), []byte(a.Auth.SetupToken)) != 1 {
-		a.Auth.lim.fail(ip, now)
-		writeError(w, r, models.Invalid("неверный код установки (XPENSE_SETUP_TOKEN)"))
-		return
+	p := pendingSetup{invite: in.Invite, asAdmin: in.Invite == "", expires: now.Add(pendingTTL)}
+	if p.asAdmin {
+		if a.Auth.SetupToken != "" && subtle.ConstantTimeCompare([]byte(in.SetupToken), []byte(a.Auth.SetupToken)) != 1 {
+			a.Auth.lim.fail(ip, now)
+			writeError(w, r, models.Invalid("неверный код установки (XPENSE_SETUP_TOKEN)"))
+			return
+		}
+		if ready, err := a.Core.AdminReady(r.Context()); err != nil {
+			writeError(w, r, err)
+			return
+		} else if ready {
+			writeError(w, r, models.Conflict("аккаунт администратора уже создан — войдите или попросите ссылку-приглашение"))
+			return
+		}
+	} else {
+		inv, err := a.Core.Invite(r.Context(), in.Invite, now)
+		if err != nil {
+			a.Auth.lim.fail(ip, now)
+			writeError(w, r, err)
+			return
+		}
+		if inv.Kind == db.InviteReset && strings.TrimSpace(in.Name) == "" {
+			in.Name = inv.UserName
+		}
 	}
-	if has, err := a.Store.HasUser(r.Context()); err != nil {
-		writeError(w, r, err)
-		return
-	} else if has {
-		writeError(w, r, models.Conflict("аккаунт уже создан — войдите"))
-		return
+	name := strings.TrimSpace(in.Name)
+	if name != "" || !p.asAdmin {
+		var err error
+		if name, err = db.CleanName(in.Name); err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	phone, ok := auth.NormalizePhone(in.Phone)
 	if !ok {
 		writeError(w, r, models.Invalid("введите номер телефона, например +7 999 123-45-67"))
 		return
 	}
-	secret := auth.NewSecret()
-	uri := auth.URI(secret, phone, issuer)
+	if u, err := a.Core.UserByPhone(r.Context(), phone); err == nil && u.Secret != "" {
+		writeError(w, r, models.Conflict("этот номер уже зарегистрирован — войдите"))
+		return
+	}
+	p.name, p.phone, p.secret = name, phone, auth.NewSecret()
+	uri := auth.URI(p.secret, phone, issuer)
 	code, err := qr.Encode(uri, qr.M)
 	if err != nil {
 		writeError(w, r, err)
@@ -188,8 +260,8 @@ func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 	code.Scale = 6
 	id := auth.NewToken()
 	a.Auth.mu.Lock()
-	for k, p := range a.Auth.pending {
-		if now.After(p.expires) {
+	for k, old := range a.Auth.pending {
+		if now.After(old.expires) {
 			delete(a.Auth.pending, k)
 		}
 	}
@@ -198,12 +270,12 @@ func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "слишком много незавершённых попыток — подождите 15 минут"})
 		return
 	}
-	a.Auth.pending[id] = pendingSetup{phone: phone, secret: secret, expires: now.Add(pendingTTL)}
+	a.Auth.pending[id] = p
 	a.Auth.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]string{
 		"pending_id": id,
 		"phone":      phone,
-		"secret":     secret,
+		"secret":     p.secret,
 		"uri":        uri,
 		"qr":         "data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()),
 	})
@@ -237,7 +309,7 @@ func (a *API) setupFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, models.Invalid("код не подошёл — проверьте, что время на телефоне точное, и введите новый код"))
 		return
 	}
-	u, err := a.Store.CreateUser(r.Context(), p.phone, p.secret, step)
+	u, err := a.Core.Enroll(r.Context(), db.Enrollment{Name: p.name, Phone: p.phone, Secret: p.secret, Step: step, Invite: p.invite, AsAdmin: p.asAdmin}, now)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -245,17 +317,22 @@ func (a *API) setupFinish(w http.ResponseWriter, r *http.Request) {
 	a.Auth.mu.Lock()
 	delete(a.Auth.pending, in.PendingID)
 	a.Auth.mu.Unlock()
-	a.startSession(w, r, u.ID, u.Phone)
+	a.startSession(w, r, u)
 }
 
-func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID int64, phone string) {
-	token, exp, err := a.Store.CreateSession(r.Context(), userID, time.Now())
+func (a *API) startSession(w http.ResponseWriter, r *http.Request, u db.User) {
+	token, exp, err := a.Core.CreateSession(r.Context(), u.ID, time.Now())
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	setSessionCookie(w, r, token, exp)
-	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true, "phone": phone})
+	out, err := a.status(r, &u)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -282,8 +359,8 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		bad()
 		return
 	}
-	u, err := a.Store.UserByPhone(r.Context(), phone)
-	if errors.Is(err, models.ErrNotFound) {
+	u, err := a.Core.UserByPhone(r.Context(), phone)
+	if errors.Is(err, models.ErrNotFound) || (err == nil && u.Secret == "") {
 		bad()
 		return
 	} else if err != nil {
@@ -295,7 +372,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		bad()
 		return
 	}
-	if fresh, err := a.Store.UseStep(r.Context(), u.ID, step); err != nil {
+	if fresh, err := a.Core.UseStep(r.Context(), u.ID, step); err != nil {
 		writeError(w, r, err)
 		return
 	} else if !fresh {
@@ -304,12 +381,12 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Auth.lim.reset(ip)
-	a.startSession(w, r, u.ID, u.Phone)
+	a.startSession(w, r, u)
 }
 
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
-		if err := a.Store.DeleteSession(r.Context(), c.Value); err != nil {
+		if err := a.Core.DeleteSession(r.Context(), c.Value); err != nil {
 			writeError(w, r, err)
 			return
 		}
@@ -318,15 +395,38 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) requireAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(sessionCookie)
-		if err == nil {
-			if _, err = a.Store.SessionUser(r.Context(), c.Value, time.Now()); err == nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-		}
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "нужно войти"})
-	})
+func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	u := userFrom(r)
+	if err := a.Core.SetName(r.Context(), u.ID, in.Name); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	u, err := a.Core.User(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out, err := a.status(r, &u)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func displayName(u db.User) string {
+	if u.Name != "" {
+		return u.Name
+	}
+	if len(u.Phone) >= 4 {
+		return fmt.Sprintf("Участник …%s", u.Phone[len(u.Phone)-4:])
+	}
+	return "Участник"
 }

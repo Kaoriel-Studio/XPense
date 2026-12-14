@@ -42,17 +42,19 @@ func run() error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer store.Close()
+	budgets := db.NewBudgets(store, filepath.Join(filepath.Dir(dbPath), "budgets"))
+	defer budgets.Close()
 
 	if len(os.Args) > 1 && os.Args[1] == "reset-auth" {
 		if err := store.ResetAuth(ctx); err != nil {
 			return fmt.Errorf("reset auth: %w", err)
 		}
-		log.Println("Аккаунт удалён. При следующем входе приложение предложит создать его заново.")
+		log.Println("Вход администратора сброшен. При следующем открытии приложение предложит привязать телефон заново; данные сохранены.")
 		return nil
 	}
 
 	setupToken := os.Getenv("XPENSE_SETUP_TOKEN")
-	if has, err := store.HasUser(ctx); err == nil && !has {
+	if ready, err := store.AdminReady(ctx); err == nil && !ready {
 		if setupToken == "" {
 			log.Println("Аккаунта ещё нет: первый, кто откроет приложение, создаст его. На публичном сервере задайте XPENSE_SETUP_TOKEN.")
 		} else {
@@ -67,7 +69,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr: addr,
-		Handler: handlers.NewRouter(store, handlers.Options{
+		Handler: handlers.NewRouter(budgets, handlers.Options{
 			StaticDir:  staticDir,
 			SetupToken: setupToken,
 			TrustProxy: os.Getenv("XPENSE_TRUST_PROXY") == "1",

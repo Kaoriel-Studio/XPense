@@ -82,7 +82,7 @@ func newServer(t *testing.T, opt Options) *client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	srv := httptest.NewServer(NewRouter(store, opt))
+	srv := httptest.NewServer(NewRouter(db.NewBudgets(store, filepath.Join(t.TempDir(), "budgets")), opt))
 	t.Cleanup(srv.Close)
 	jar, err := cookiejar.New(nil)
 	if err != nil {

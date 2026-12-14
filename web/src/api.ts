@@ -21,9 +21,42 @@ import type {
   AIConfig,
   AIMessage,
   UpdateStatus,
+  FamilyResponse,
+  InviteInfo,
+  InviteLink,
+  AdminUser,
 } from './types'
 
 export const UNAUTHORIZED_EVENT = 'xpense:unauthorized'
+export const BUDGET_LOST_EVENT = 'xpense:budget-lost'
+
+export type BudgetKind = 'personal' | 'family'
+
+const BUDGET_KEY = 'xpense-budget'
+
+let budget: BudgetKind = (() => {
+  try {
+    return localStorage.getItem(BUDGET_KEY) === 'family' ? 'family' : 'personal'
+  } catch {
+    return 'personal'
+  }
+})()
+
+export const currentBudget = () => budget
+
+export function setBudget(next: BudgetKind) {
+  budget = next
+  try {
+    localStorage.setItem(BUDGET_KEY, next)
+  } catch {
+  }
+}
+
+const budgetHeaders = (): Record<string, string> => (budget === 'family' ? { 'X-Budget': 'family' } : {})
+
+export const backupUrl = () => (budget === 'family' ? '/api/backup?budget=family' : '/api/backup')
+
+export const inviteUrl = (token: string) => `${window.location.origin}/#/invite/${token}`
 
 export class ApiError extends Error {
   constructor(
@@ -39,7 +72,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   try {
     res = await fetch(`/api${path}`, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { ...budgetHeaders(), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
   } catch {
@@ -54,6 +87,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     data = null
   }
   if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  if (res.status === 403 && (data as { code?: string } | null)?.code === 'no_family') {
+    setBudget('personal')
+    window.dispatchEvent(new Event(BUDGET_LOST_EVENT))
+  }
   if (!res.ok) {
     const msg = (data as { error?: string } | null)?.error ?? `Ошибка запроса (${res.status})`
     throw new ApiError(msg.charAt(0).toUpperCase() + msg.slice(1), res.status)
@@ -114,7 +151,24 @@ export const api = {
   applyTemplate: (id: number, incomeId: number) => request<Allocation[]>('POST', `/templates/${id}/apply`, { income_id: incomeId }),
 
   authStatus: () => request<AuthStatus>('GET', '/auth/status'),
-  setupStart: (phone: string, setup_token: string) => request<SetupStart>('POST', '/auth/setup', { phone, setup_token }),
+  setupStart: (p: { name: string; phone: string; setup_token?: string; invite?: string }) => request<SetupStart>('POST', '/auth/setup', p),
+  inviteInfo: (token: string) => request<InviteInfo>('GET', `/auth/invite/${encodeURIComponent(token)}`),
+  updateMe: (name: string) => request<AuthStatus>('PUT', '/me', { name }),
+
+  family: () => request<FamilyResponse>('GET', '/family'),
+  createFamily: (name: string) => request<FamilyResponse>('POST', '/family', { name }),
+  renameFamily: (name: string) => request<FamilyResponse>('PUT', '/family', { name }),
+  dissolveFamily: () => request<void>('DELETE', '/family'),
+  joinFamily: (invite: string) => request<FamilyResponse>('POST', '/family/join', { invite }),
+  leaveFamily: () => request<void>('POST', '/family/leave'),
+  familyInvite: () => request<InviteLink>('POST', '/family/invite'),
+  revokeFamilyInvite: () => request<void>('DELETE', '/family/invite'),
+  removeMember: (id: number) => request<FamilyResponse>('DELETE', `/family/members/${id}`),
+
+  adminUsers: () => request<AdminUser[]>('GET', '/admin/users'),
+  adminInvite: () => request<InviteLink>('POST', '/admin/invites'),
+  adminResetUser: (id: number) => request<InviteLink>('POST', `/admin/users/${id}/reset`),
+  adminDeleteUser: (id: number) => request<void>('DELETE', `/admin/users/${id}`),
   setupConfirm: (pending_id: string, code: string) => request<AuthStatus>('POST', '/auth/setup/confirm', { pending_id, code }),
   login: (phone: string, code: string) => request<AuthStatus>('POST', '/auth/login', { phone, code }),
   logout: () => request<void>('POST', '/auth/logout'),
@@ -130,16 +184,16 @@ export const api = {
   clearAI: () => request<void>('DELETE', '/ai/messages'),
   aiChat: (message: string) => request<{ messages: AIMessage[]; changed: boolean }>('POST', '/ai/chat', { message }),
 
-  updateStatus: () => request<UpdateStatus>('GET', '/update'),
-  checkUpdate: () => request<void>('POST', '/update/check'),
-  applyUpdate: () => request<void>('POST', '/update/apply'),
+  updateStatus: () => request<UpdateStatus>('GET', '/admin/update'),
+  checkUpdate: () => request<void>('POST', '/admin/update/check'),
+  applyUpdate: () => request<void>('POST', '/admin/update/apply'),
 
   importBackup: async (file: File) => {
     const fd = new FormData()
     fd.append('file', file)
     let res: Response
     try {
-      res = await fetch('/api/backup', { method: 'POST', body: fd })
+      res = await fetch('/api/backup', { method: 'POST', body: fd, headers: budgetHeaders() })
     } catch {
       throw new ApiError('Сервер недоступен. Проверьте подключение.', 0)
     }

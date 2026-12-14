@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { api } from '../api'
+import { api, backupUrl } from '../api'
+import { personName, useSession } from '../lib/session'
 import { href, type RouteName } from '../lib/router'
 import { errorMessage, useData } from '../lib/store'
 import { money } from '../lib/format'
 import { Hero, equippedTitle } from '../lib/game'
 import { Gems } from '../views/HeroView'
 import { Icon } from './Icon'
-import { UpdateSection } from './UpdateSection'
 import { Button, ConfirmModal, Field, FormError, Modal, Toggle } from './ui'
 import { POPULAR_CURRENCIES, allCurrencies, currencyName, currencySample, isCurrencyCode } from '../lib/currency'
 
@@ -19,7 +19,14 @@ const NAV: { name: RouteName; label: string; icon: string }[] = [
   { name: 'templates', label: 'Шаблоны', icon: 'copy' },
   { name: 'hero', label: 'Герой', icon: 'sword' },
   { name: 'assistant', label: 'Помощник', icon: 'robot' },
+  { name: 'family', label: 'Семья', icon: 'users' },
+  { name: 'admin', label: 'Управление', icon: 'server' },
 ]
+
+function useNav() {
+  const { user } = useSession()
+  return user.is_admin ? NAV : NAV.filter((n) => n.name !== 'admin')
+}
 
 const MOBILE_MAIN = new Set<RouteName>(['dashboard', 'income', 'savings', 'hero'])
 
@@ -37,23 +44,24 @@ export function Layout({ route, children }: { route: RouteName; children: ReactN
   )
 }
 
-function Logo() {
+function Logo({ compact = false }: { compact?: boolean }) {
   return (
-    <a href={href('dashboard')} className="flex items-center gap-2 font-pixel text-2xl font-bold tracking-wide text-gold">
+    <a href={href('dashboard')} className="flex shrink-0 items-center gap-2 font-pixel text-2xl font-bold tracking-wide text-gold" aria-label="XPense — на главную">
       <Icon name="coins" size={26} />
-      XPense
+      <span className={compact ? 'hidden min-[420px]:inline' : ''}>XPense</span>
     </a>
   )
 }
 
 function Sidebar({ route }: { route: RouteName }) {
+  const nav = useNav()
   return (
     <aside className="sticky top-0 hidden h-screen flex-col gap-6 border-r-4 border-edge bg-bg-deep/60 p-4 md:flex">
       <div className="px-2 pt-1">
         <Logo />
       </div>
       <nav className="flex flex-col gap-1" aria-label="Основное меню">
-        {NAV.map((n) => {
+        {nav.map((n) => {
           const active = n.name === route
           return (
             <a
@@ -81,8 +89,9 @@ const bottomTab = (active: boolean) =>
 
 function BottomNav({ route }: { route: RouteName }) {
   const [more, setMore] = useState(false)
-  const main = NAV.filter((n) => MOBILE_MAIN.has(n.name))
-  const rest = NAV.filter((n) => !MOBILE_MAIN.has(n.name))
+  const nav = useNav()
+  const main = nav.filter((n) => MOBILE_MAIN.has(n.name))
+  const rest = nav.filter((n) => !MOBILE_MAIN.has(n.name))
   const restActive = rest.some((n) => n.name === route)
   return (
     <>
@@ -118,6 +127,7 @@ function BottomNav({ route }: { route: RouteName }) {
 
 function TopBar() {
   const { summary, game } = useData()
+  const { family } = useSession()
   const [settings, setSettings] = useState(false)
   const p = summary?.profile
   const span = p ? p.level_xp_next - p.level_xp_start : 1
@@ -126,12 +136,13 @@ function TopBar() {
   const filled = Math.round((progress / 100) * blocks)
 
   return (
-    <header className="sticky top-0 z-30 border-b-4 border-edge bg-bg/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-2 sm:px-6">
+    <header className="sticky top-0 z-30 border-b-4 border-edge bg-bg/95 pt-[env(safe-area-inset-top)] backdrop-blur">
+      <div className="mx-auto flex max-w-6xl min-w-0 items-center gap-2 px-3 py-2 sm:gap-3 sm:px-6">
         <div className="md:hidden">
-          <Logo />
+          <Logo compact={!!family} />
         </div>
-        <div className="ml-auto flex items-center gap-3">
+        <BudgetSwitch />
+        <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
           {summary && (
             <div className="hidden text-right lg:block">
               <div className="label !text-[11px]">Всего накоплено</div>
@@ -143,11 +154,11 @@ function TopBar() {
               <Gems value={game.gems} className="text-sm" />
             </a>
           )}
-          <a href={href('hero')} className="panel flex items-center gap-2 !bg-panel-2 py-1 pr-3 pl-1 hover:!bg-panel-3" title={p ? `${p.xp} XP — до ур. ${p.level + 1} осталось ${p.level_xp_next - p.xp} XP. 1 XP за каждые ${p.xp_unit} ед. валюты, отложенные в накопления.` : ''}>
+          <a href={href('hero')} className="panel flex min-w-0 items-center gap-2 !bg-panel-2 py-1 pr-2 pl-1 hover:!bg-panel-3 sm:pr-3" title={p ? `${p.xp} XP — до ур. ${p.level + 1} осталось ${p.level_xp_next - p.xp} XP. 1 XP за каждые ${p.xp_unit} ед. валюты, отложенные в накопления.` : ''}>
             <div className="bg-bg-deep p-0.5">
               <Hero skin={game?.equipped.skin} size={32} />
             </div>
-            <div className="flex w-24 flex-col gap-1 sm:w-36">
+            <div className="flex w-14 flex-col gap-1 min-[380px]:w-20 sm:w-36">
               <div className="flex items-baseline justify-between gap-1 font-pixel leading-none">
                 <span className="text-sm font-bold whitespace-nowrap text-gold">Ур. {p?.level ?? 1}</span>
                 <span className="hidden truncate text-[10px] text-muted sm:inline">{equippedTitle(game)}</span>
@@ -160,7 +171,7 @@ function TopBar() {
               </div>
             </div>
           </a>
-          <button type="button" onClick={() => setSettings(true)} className="flex h-9 w-9 cursor-pointer items-center justify-center text-muted hover:text-ink active:translate-y-[2px]" aria-label="Настройки" title="Настройки">
+          <button type="button" onClick={() => setSettings(true)} className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center text-muted hover:text-ink active:translate-y-[2px]" aria-label="Настройки" title="Настройки">
             <Icon name="settings-cog" size={22} />
           </button>
         </div>
@@ -170,8 +181,41 @@ function TopBar() {
   )
 }
 
+export function BudgetSwitch({ className = '' }: { className?: string }) {
+  const { family, budget, switchBudget } = useSession()
+  if (!family) return null
+  const options = [
+    { value: 'personal' as const, label: 'Моё', icon: 'user', title: 'Личный бюджет' },
+    { value: 'family' as const, label: 'Семья', icon: 'users', title: `Общий бюджет семьи «${family.name}»` },
+  ]
+  return (
+    <div className={`panel-inset flex shrink-0 gap-0.5 p-0.5 ${className}`} role="radiogroup" aria-label="Бюджет">
+      {options.map((o) => {
+        const active = budget === o.value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            title={o.title}
+            onClick={() => switchBudget(o.value)}
+            className={`flex h-8 cursor-pointer items-center gap-1.5 px-2 font-pixel text-xs active:translate-y-[1px] sm:px-2.5 sm:text-sm ${active ? 'bg-gold text-[#1b1408]' : 'text-muted hover:text-ink'}`}
+          >
+            <Icon name={o.icon} size={16} />
+            <span>{o.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function SettingsModal({ onClose }: { onClose: () => void }) {
-  const { settings, summary, mutate } = useData()
+  const { settings, summary, mutate, toast } = useData()
+  const session = useSession()
+  const [name, setName] = useState(session.user.name)
+  const inFamily = session.budget === 'family' && session.family
   const saved = settings.currency ?? 'RUB'
   const all = useMemo(() => allCurrencies(), [])
   const [currency, setCurrency] = useState(saved)
@@ -201,6 +245,14 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     if (!isCurrencyCode(code)) return setError('Код валюты — три латинские буквы, например USD')
     const unit = xpAuto ? '' : xpUnit.trim()
     if (unit && !/^[1-9]\d{0,6}$/.test(unit)) return setError('Курс XP — целое число от 1 до 1 000 000')
+    if (name.trim() !== session.user.name) {
+      try {
+        session.setStatus(await api.updateMe(name))
+      } catch (err) {
+        toast(errorMessage(err), 'error')
+        return
+      }
+    }
     if (await mutate(() => api.updateSettings({ currency: code, xp_unit: unit }), 'Настройки сохранены')) onClose()
   }
 
@@ -223,6 +275,10 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     >
       <form id="settings-form" onSubmit={submit} className="flex flex-col gap-5">
         <FormError message={error} />
+        <Field label="Ваше имя" hint={`Вход по номеру ${session.user.phone}${session.user.is_admin ? ' · администратор' : ''}`}>
+          {(id) => <input id={id} className="pixel-input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={personName(session.user)} required />}
+        </Field>
+        {inFamily && <p className="panel-inset p-2 text-xs text-muted">Валюта и курс опыта ниже — для общего бюджета семьи «{session.family?.name}».</p>}
         <Field label="Валюта" hint={<>Пример: <span className="money text-ink">{isCurrencyCode(code) ? currencySample(code) : '—'}</span>. Суммы не пересчитываются — меняется только отображение.</>}>
           {(id) => (
             <div className="flex flex-col gap-2">
@@ -307,7 +363,6 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
           )}
         </Field>
 
-        <UpdateSection />
         <DataSection onClose={onClose} />
       </form>
     </Modal>
@@ -345,6 +400,7 @@ function Toasts() {
 
 function DataSection({ onClose }: { onClose: () => void }) {
   const { refresh, toast } = useData()
+  const { family } = useSession()
   const fileRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
@@ -369,7 +425,7 @@ function DataSection({ onClose }: { onClose: () => void }) {
     <div className="flex flex-col gap-2">
       <span className="label">Данные</span>
       <div className="grid gap-2 sm:grid-cols-2">
-        <a href="/api/backup" download className="pixel-btn h-10 w-full px-4 text-base">
+        <a href={backupUrl()} download className="pixel-btn h-10 w-full px-4 text-base">
           <Icon name="download" size={20} />
           Выгрузить базу
         </a>
@@ -388,7 +444,7 @@ function DataSection({ onClose }: { onClose: () => void }) {
         }}
       />
       <p className="text-[11px] leading-relaxed text-faint">
-        «Выгрузить» скачивает файл со всеми доходами, целями, шаблонами и прогрессом героя. На другом сервере нажмите «Загрузить» — данные там заменятся. Аккаунт и ключ ИИ в файл не попадают.
+        {family ? 'Выгружается и заменяется текущий бюджет — личный или семейный, смотря что выбрано сверху. ' : ''}«Выгрузить» скачивает файл со всеми доходами, целями, шаблонами и прогрессом героя. «Загрузить» заменяет данные бюджета содержимым файла. Аккаунт и ключ ИИ в файл не попадают.
       </p>
       <div className="mt-2 flex items-center justify-between gap-3 border-t-2 border-edge pt-3">
         <span className="text-xs text-faint">Выход завершит сессию на этом устройстве.</span>
@@ -407,7 +463,7 @@ function DataSection({ onClose }: { onClose: () => void }) {
       <ConfirmModal
         open={!!file}
         title="Заменить все данные?"
-        message={file && `Все доходы, цели, шаблоны и прогресс на этом сервере заменятся содержимым «${file.name}». Вход и настройки ИИ останутся. Отменить это нельзя — при необходимости сначала выгрузите текущую базу.`}
+        message={file && `Все доходы, цели, шаблоны и прогресс ${family ? 'текущего бюджета' : 'бюджета'} заменятся содержимым «${file.name}». Вход и настройки ИИ останутся. Отменить это нельзя — при необходимости сначала выгрузите текущую базу.`}
         confirmLabel="Заменить"
         onClose={() => setFile(null)}
         onConfirm={doImport}

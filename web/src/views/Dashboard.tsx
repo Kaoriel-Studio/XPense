@@ -87,15 +87,15 @@ export function Dashboard() {
             )}
             {[...goals.filter((g) => !g.archived && g.kind === 'long'), ...goals.filter((g) => !g.archived && g.kind === 'short')].slice(0, 5).map((g) => (
               <li key={g.id} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2 text-sm">
-                  <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    <span style={{ color: g.color }}>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
+                  <span className="flex max-w-full min-w-0 items-center gap-1.5">
+                    <span className="shrink-0" style={{ color: g.color }}>
                       <Icon name={g.icon} size={16} />
                     </span>
-                    {g.name}
-                    {g.kind === 'short' && <span className="text-[11px] text-reserve">на траты</span>}
+                    <span className="truncate">{g.name}</span>
+                    {g.kind === 'short' && <span className="shrink-0 text-[11px] text-reserve">на траты</span>}
                   </span>
-                  <span className="money text-xs text-muted">
+                  <span className="money ml-auto text-xs whitespace-nowrap text-muted">
                     {money(g.balance)}
                     {g.target > 0 && ` / ${money(g.target)}`}
                   </span>

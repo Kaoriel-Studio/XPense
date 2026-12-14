@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 
-export type RouteName = 'dashboard' | 'income' | 'expenses' | 'savings' | 'analytics' | 'templates' | 'hero' | 'assistant'
+export type RouteName = 'dashboard' | 'income' | 'expenses' | 'savings' | 'analytics' | 'templates' | 'hero' | 'assistant' | 'family' | 'admin'
 
 export interface Route {
   name: RouteName
   params: URLSearchParams
 }
 
-const NAMES = new Set<string>(['dashboard', 'income', 'expenses', 'savings', 'analytics', 'templates', 'hero', 'assistant'])
+const NAMES = new Set<string>(['dashboard', 'income', 'expenses', 'savings', 'analytics', 'templates', 'hero', 'assistant', 'family', 'admin'])
 
 function parse(): Route {
   const hash = window.location.hash.replace(/^#\/?/, '')

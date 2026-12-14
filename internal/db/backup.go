@@ -28,7 +28,7 @@ var backupTables = []string{
 	"ai_messages",
 }
 
-var privateTables = []string{"sessions", "users"}
+var privateTables = []string{"invites", "family_members", "families", "sessions", "users"}
 
 func (s *Store) Export(ctx context.Context, w io.Writer) error {
 	dir, err := os.MkdirTemp("", "xpense-export-")
@@ -155,6 +155,7 @@ func (s *Store) Import(ctx context.Context, r io.Reader) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE main.ai_config SET
+		allow_private = CASE WHEN COALESCE((SELECT base_url FROM src.ai_config WHERE id = 1 AND base_url <> ''), base_url) = base_url THEN allow_private ELSE 0 END,
 		base_url = COALESCE((SELECT base_url FROM src.ai_config WHERE id = 1 AND base_url <> ''), base_url),
 		model = COALESCE((SELECT model FROM src.ai_config WHERE id = 1 AND model <> ''), model),
 		system_prompt = COALESCE((SELECT system_prompt FROM src.ai_config WHERE id = 1 AND system_prompt <> ''), system_prompt)

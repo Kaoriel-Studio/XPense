@@ -68,7 +68,7 @@ export function ExpensesView() {
             ]}
           />
           {kind !== 'savings' && (
-            <select className="pixel-input !w-auto min-w-40" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label="Категория">
+            <select className="pixel-input sm:!w-auto sm:min-w-40" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label="Категория">
               <option value="">Все категории</option>
               <option value="0">Без категории</option>
               {categories.map((c) => (
@@ -103,7 +103,7 @@ export function ExpensesView() {
             </div>
             <ul className="flex flex-col divide-y-2 divide-edge">
               {rows.map((a) => (
-                <li key={a.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 py-2.5 sm:grid-cols-[6.5rem_auto_1fr_auto_auto]">
+                <li key={a.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 py-2.5 sm:grid-cols-[6.5rem_auto_1fr_auto]">
                   <span className="hidden text-xs text-muted sm:block">{formatDate(a.income_date)}</span>
                   {a.kind === 'savings' ? (
                     <Chest size={22} />
@@ -133,10 +133,12 @@ export function ExpensesView() {
                       <span className="sm:hidden">· {formatDate(a.income_date)}</span>
                     </div>
                   </div>
-                  <span className={`money text-sm ${a.kind === 'savings' ? 'text-saved' : a.paid ? 'text-spent' : 'text-planned'}`}>{money(a.amount)}</span>
-                  <div className="col-span-3 flex justify-end sm:col-span-1">
-                    <IconButton icon="pencil" label={`Изменить: ${a.title}`} onClick={() => setEditing(a)} />
-                    <IconButton icon="trash" label={`Удалить: ${a.title}`} onClick={() => setDeleting(a)} />
+                  <div className="flex flex-col items-end sm:flex-row sm:items-center sm:gap-3">
+                    <span className={`money text-sm whitespace-nowrap ${a.kind === 'savings' ? 'text-saved' : a.paid ? 'text-spent' : 'text-planned'}`}>{money(a.amount)}</span>
+                    <div className="-mr-1.5 flex sm:mr-0">
+                      <IconButton icon="pencil" label={`Изменить: ${a.title}`} onClick={() => setEditing(a)} />
+                      <IconButton icon="trash" label={`Удалить: ${a.title}`} onClick={() => setDeleting(a)} />
+                    </div>
                   </div>
                 </li>
               ))}

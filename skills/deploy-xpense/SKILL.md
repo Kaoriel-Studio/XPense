@@ -59,7 +59,7 @@ On a Linux server with systemd, always enable them after the first deploy (asks 
 sudo sh deploy/updater/install.sh
 ```
 
-This installs `xpense-updater` units that run as the user owning the clone (that user must be in the `docker` group). Settings → «Обновление» in the app then checks GitHub and updates with one button: the app only drops a request file into `deploy/state/in`; the host script does `git merge --ff-only`, rebuilds, restarts, and rolls back if the new version fails. The app has no access to Docker. A database snapshot is saved to `/data/backups` (last 5) before each update.
+This installs `xpense-updater` units that run as the user owning the clone (that user must be in the `docker` group). «Управление → Обновление» in the app (visible to the administrator only) checks GitHub and updates with one button: the app only drops a request file into `deploy/state/in`; the host script does `git merge --ff-only`, rebuilds, restarts, and rolls back if the new version fails. The app has no access to Docker. A snapshot of all databases is saved to `/data/backups` (last 5) before each update.
 
 The clone must have an `origin` it can fetch without a password and no local changes to tracked files. Logs: `journalctl -u xpense-updater`.
 
@@ -72,6 +72,8 @@ Tell the user, briefly:
 - the setup token from the script output: the setup screen asks for it. Show it once, in the chat only. Never commit `.env` or paste the token anywhere else.
 
 You cannot finish the account setup for them: it needs their phone and authenticator.
+
+The first account becomes the administrator. Other people (family, friends) join only by invite links: the admin creates them in «Управление», any user can invite into their family from «Семья». Each user gets a separate budget; a family shares one budget and one AI assistant. Data lives in the `xpense-data` volume as `/data/xpense.db` plus `/data/budgets/*.db`: back up the whole `/data` directory.
 
 ## 5. Verify
 
@@ -86,12 +88,12 @@ Healthy means: `/api/health` answers, `docker compose ps` shows `xpense` as runn
 
 | Task | Command |
 |---|---|
-| Update to the latest code | Settings → «Обновление» in the app, or `git pull && sh skills/deploy-xpense/scripts/deploy.sh` (data stays in the `xpense-data` volume; migrations run on start) |
+| Update to the latest code | «Управление → Обновление» in the app (administrator), or `git pull && sh skills/deploy-xpense/scripts/deploy.sh` (data stays in the `xpense-data` volume; migrations run on start) |
 | Logs | `docker compose logs -f xpense` |
 | Stop / start | `docker compose stop` / `docker compose start` |
-| File backup | `docker compose stop xpense && docker compose cp xpense:/data/xpense.db ./xpense-backup.db && docker compose start xpense`, or Settings → «Выгрузить базу» in the app |
+| File backup | `docker compose stop xpense && docker compose cp xpense:/data ./xpense-backup && docker compose start xpense` (copies `xpense.db` and every budget in `budgets/`), or Settings → «Выгрузить базу» per budget in the app |
 | Move data from another install | In the app: Settings → «Выгрузить базу» on the old one, «Загрузить базу» on the new one. Login and AI key are not transferred |
-| Lost authenticator | `docker compose exec xpense /app/xpense reset-auth` (finance data is kept; the next visit sets up the account again) |
+| Lost authenticator | Regular users: the admin uses Управление → «Сбросить вход» and sends them the link. The admin: `docker compose exec xpense /app/xpense reset-auth` (data is kept; the next visit re-binds the admin with the setup token) |
 
 ## Configuration
 
