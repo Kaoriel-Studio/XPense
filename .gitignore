@@ -9,3 +9,4 @@ web/dist/
 *.pdf
 /scripts/personal/
 web/.vitest/
+.env

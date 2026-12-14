@@ -2,10 +2,9 @@ services:
   xpense:
     build: .
     image: xpense:latest
-    container_name: xpense
     restart: unless-stopped
     ports:
-      - "${XPENSE_PORT:-8080}:8080"
+      - "${XPENSE_BIND:-0.0.0.0}:${XPENSE_PORT:-8080}:8080"
     environment:
       TZ: ${TZ:-UTC}
       XPENSE_SETUP_TOKEN: ${XPENSE_SETUP_TOKEN:-}
@@ -13,5 +12,24 @@ services:
     volumes:
       - xpense-data:/data
 
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - xpense
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      XPENSE_DOMAIN: ${XPENSE_DOMAIN:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
 volumes:
   xpense-data:
+  caddy-data:
+  caddy-config:

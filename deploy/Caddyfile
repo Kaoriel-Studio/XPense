@@ -1,0 +1,4 @@
+{$XPENSE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy xpense:8080
+}

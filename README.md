@@ -79,36 +79,51 @@
 
 ---
 
+## Развернуть с помощью ИИ-агента
+
+В репозитории есть скилл для агентов: [`skills/deploy-xpense/SKILL.md`](skills/deploy-xpense/SKILL.md). Склонируйте проект, откройте его в любом агенте (Claude Code, Codex, Cursor и другие) и попросите, например: «разверни XPense на моём сервере с доменом money.example.com».
+
+Агент сам:
+- уточнит, куда ставить и нужен ли HTTPS;
+- поставит приложение и сгенерирует токен создания аккаунта;
+- проверит, что приложение работает;
+- выдаст адрес и токен.
+
+Claude Code находит скилл сам (`.claude/skills`), остальные агенты получают ссылку на него из `AGENTS.md`. Без Docker скилл ведёт по [установке с systemd](skills/deploy-xpense/references/without-docker.md).
+
 ## Быстрый старт (Docker)
 
 ```bash
-docker compose up -d --build
+sh skills/deploy-xpense/scripts/deploy.sh
 # откройте http://localhost:8080
 ```
 
-При первом открытии приложение попросит номер телефона и покажет QR-код. Отсканируйте его в Google Authenticator, Яндекс Ключе, Aegis, 1Password или любом другом TOTP-приложении. Дальше вход по номеру и 6-значному коду. Аккаунт один.
+Скрипт создаёт `.env` со случайным `XPENSE_SETUP_TOKEN`, собирает и запускает контейнер, ждёт готовности и печатает адрес и токен. Повторный запуск безопасен: токен и данные сохраняются. Можно и вручную: `cp .env.example .env`, отредактировать, `docker compose up -d --build`.
 
-Данные хранятся в томе `xpense-data` (`/data/xpense.db`). Порт меняется так: `XPENSE_PORT=9000 docker compose up -d`.
+При первом открытии приложение попросит номер телефона, токен из вывода скрипта и покажет QR-код. Отсканируйте его в Google Authenticator, Яндекс Ключе, Aegis, 1Password или любом другом TOTP-приложении. Дальше вход по номеру и 6-значному коду. Аккаунт один.
 
-### Установка на сервер
+Данные хранятся в томе `xpense-data` (`/data/xpense.db`).
 
-1. Задайте `XPENSE_SETUP_TOKEN` — длинную случайную строку. Без неё аккаунт создаст тот, кто первым откроет страницу.
+| Режим | Команда |
+|---|---|
+| Только этот компьютер | `deploy.sh --local-only` |
+| Домашняя сеть или сервер без домена | `deploy.sh` (порт меняется флагом `--port 9000`) |
+| Интернет с HTTPS | `deploy.sh --domain money.example.com` |
 
-   ```bash
-   XPENSE_SETUP_TOKEN=$(openssl rand -hex 16) docker compose up -d --build
-   ```
+### HTTPS из коробки
 
-2. Поставьте перед XPense HTTPS-прокси (Caddy, nginx, Traefik, Tailscale Serve) и включите `XPENSE_TRUST_PROXY=1`, чтобы ограничение попыток входа видело настоящие IP. Cookie сессии сами становятся `Secure` при `X-Forwarded-Proto: https`.
+С флагом `--domain` вместе с XPense поднимается Caddy (профиль `https` в `docker-compose.yml`). Он сам получает сертификат Let's Encrypt. Порт приложения при этом закрывается снаружи (`127.0.0.1`), а `XPENSE_TRUST_PROXY=1` включается автоматически. Нужно только, чтобы DNS-запись домена указывала на сервер, а порты 80 и 443 были открыты.
 
-   Пример для Caddy:
+Если у вас уже есть свой прокси (nginx, Traefik, Caddy на хосте), запустите с `--local-only`, включите `XPENSE_TRUST_PROXY=1` в `.env` и проксируйте домен на `127.0.0.1:8080`.
 
-   ```
-   money.example.com {
-       reverse_proxy localhost:8080
-   }
-   ```
+Установить как приложение: в Chrome или Edge — «Установить приложение», в Safari на iOS — «Поделиться → На экран „Домой“». Для этого нужен HTTPS (или `localhost`).
 
-3. Установка как приложения: в Chrome или Edge нажмите «Установить приложение», в Safari на iOS — «Поделиться → На экран „Домой“». Для этого нужен HTTPS (или `localhost`).
+### Обновление и резервная копия
+
+```bash
+git pull && docker compose up -d --build
+docker compose stop xpense && docker compose cp xpense:/data/xpense.db ./xpense-backup.db && docker compose start xpense
+```
 
 ### Перенос данных
 
