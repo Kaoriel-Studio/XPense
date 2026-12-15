@@ -174,6 +174,9 @@ export const COLORS = {
   gold: '#f8c35b',
 }
 
+const openModals: object[] = []
+let pageOverflow = ''
+
 export function Modal({ open, onClose, title, icon, children, footer, wide = false }: { open: boolean; onClose: () => void; title: string; icon?: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
@@ -182,14 +185,19 @@ export function Modal({ open, onClose, title, icon, children, footer, wide = fal
   })
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current()
+    const token = {}
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openModals.at(-1) === token && closeRef.current()
     window.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    if (openModals.length === 0) {
+      pageOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
+    openModals.push(token)
     if (window.matchMedia('(pointer: fine)').matches) ref.current?.querySelector<HTMLElement>('input, select, textarea')?.focus()
     return () => {
       window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
+      openModals.splice(openModals.indexOf(token), 1)
+      if (openModals.length === 0) document.body.style.overflow = pageOverflow
     }
   }, [open])
   if (!open) return null

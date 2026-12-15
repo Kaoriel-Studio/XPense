@@ -1,4 +1,4 @@
-const VERSION = 'xpense-v1'
+const VERSION = 'xpense-v2'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', (event) => {

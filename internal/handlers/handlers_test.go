@@ -323,6 +323,25 @@ func TestAIChat(t *testing.T) {
 	if len(incs) != 1 || incs[0]["amount"].(float64) != 100050 {
 		t.Fatalf("tool did not create income: %v", incs)
 	}
+	first := out["chat_id"].(float64)
+	if code, out := c.do("POST", "/api/ai/chat", map[string]any{"message": "новый разговор"}); code != http.StatusOK || out["chat_id"] == first {
+		t.Fatalf("second chat: %d %v", code, out)
+	}
+	var chats, msgs []map[string]any
+	c.json("GET", "/api/ai/chats", nil, &chats)
+	if len(chats) != 2 || chats[1]["title"] != "добавь зарплату" {
+		t.Fatalf("chats: %v", chats)
+	}
+	path := fmt.Sprintf("/api/ai/chats/%.0f", first)
+	if c.json("GET", path+"/messages", nil, &msgs); len(msgs) != 4 {
+		t.Fatalf("history mixed between chats: %v", msgs)
+	}
+	if code, _ := c.do("DELETE", path, nil); code != http.StatusNoContent {
+		t.Fatalf("delete chat = %d", code)
+	}
+	if code, _ := c.do("POST", "/api/ai/chat", map[string]any{"chat_id": first, "message": "hi"}); code != http.StatusNotFound {
+		t.Fatalf("deleted chat accepted: %d", code)
+	}
 }
 
 func TestAIPromptIsEditable(t *testing.T) {

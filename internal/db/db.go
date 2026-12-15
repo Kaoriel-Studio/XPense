@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
 
 type Store struct {
-	DB *sql.DB
+	DB     *sql.DB
+	aiRuns sync.Map
 }
 
 type querier interface {

@@ -290,6 +290,6 @@ web/                 React + TypeScript, Vite, Tailwind v4, pixelarticons, Recha
 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/{id}`, `POST /api/templates/{id}/apply` | Шаблоны и их применение к доходу |
 | `GET /api/analytics?income_id=` или `?from=&to=` | Структура, категории, рост накоплений, сравнение |
 | `GET /api/game`, `POST /api/game/chest`, `PUT /api/game/equip` | Состояние игры, открыть сундук, надеть предмет |
-| `GET/PUT /api/ai/config`, `POST /api/ai/test`, `POST /api/ai/chat`, `GET/DELETE /api/ai/messages` | Помощник. `system_prompt` в конфиге — полный промпт; текст, совпадающий со стандартным, хранится как «по умолчанию» |
+| `GET/PUT /api/ai/config`, `POST /api/ai/test`, `POST /api/ai/chat`, `GET/POST /api/ai/chats`, `GET /api/ai/chats/{id}/messages`, `DELETE /api/ai/chats/{id}` | Помощник и история чатов. `system_prompt` в конфиге — полный промпт; текст, совпадающий со стандартным, хранится как «по умолчанию» |
 | `GET/POST /api/backup` | Выгрузить или загрузить базу (multipart-поле `file`) |
 | `GET /api/health` | Проверка, что сервер жив; без авторизации |

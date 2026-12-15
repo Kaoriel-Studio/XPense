@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
-import type { AIConfig, AIMessage, AIToolCall } from '../types'
+import type { AIChat, AIConfig, AIMessage, AIToolCall } from '../types'
+import { mergeMessages, wasSaved } from '../lib/chat'
 import { errorMessage, useData } from '../lib/store'
 import { personName, useSession } from '../lib/session'
 import { Icon } from '../components/Icon'
-import { Button, Field, FormError, IconButton, PageHeader, Panel, Spinner } from '../components/ui'
+import { Markdown } from '../components/Markdown'
+import { formatDate } from '../lib/format'
+import { Button, ConfirmModal, Field, FormError, IconButton, Modal, PageHeader, Panel, Spinner } from '../components/ui'
 
 const PRESETS = [
   { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
@@ -40,14 +43,20 @@ const SUGGESTIONS = [
 ]
 
 export function AssistantView() {
-  const { refresh } = useData()
+  const { refresh, toast } = useData()
   const session = useSession()
   const me = session.family && session.budget === 'family' ? personName(session.user) : ''
   const [config, setConfig] = useState<AIConfig | null>(null)
   const [showConfig, setShowConfig] = useState(false)
   const [messages, setMessages] = useState<AIMessage[] | null>(null)
   const [text, setText] = useState('')
-  const [pending, setPending] = useState<string | null>(null)
+  const [pending, setPending] = useState<{ chat: number; text: string; after: number } | null>(null)
+  const [chats, setChats] = useState<AIChat[]>([])
+  const [chatId, setChatId] = useState(0)
+  const [showHistory, setShowHistory] = useState(false)
+  const [deleting, setDeleting] = useState<AIChat | null>(null)
+  const active = useRef(0)
+  const unsent = useRef(new Map<number, { text: string; error: string }>())
   const [error, setError] = useState<string | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
 
@@ -56,31 +65,129 @@ export function AssistantView() {
       setConfig(c)
       if (!c.base_url || !c.model) setShowConfig(true)
     })
-    api.aiMessages().then(setMessages)
   }, [])
+
+  const openChat = useCallback((id: number) => {
+    active.current = id
+    setChatId(id)
+    setShowHistory(false)
+    const failed = unsent.current.get(id)
+    unsent.current.delete(id)
+    setError(failed?.error ?? null)
+    if (failed) setText((t) => t || failed.text)
+    if (!id) return setMessages([])
+    setMessages(null)
+    api
+      .aiMessages(id)
+      .then((m) => active.current === id && setMessages((old) => mergeMessages(old, m)))
+      .catch((e) => {
+        if (active.current !== id) return
+        setMessages([])
+        setError(errorMessage(e))
+      })
+  }, [])
+
+  const loadChats = useCallback(async () => {
+    const list = await api.aiChats()
+    setChats(list)
+    return list
+  }, [])
+
+  useEffect(() => {
+    loadChats()
+      .then((list) => openChat(list[0]?.id ?? 0))
+      .catch((e) => {
+        setMessages([])
+        setError(errorMessage(e))
+      })
+  }, [loadChats, openChat])
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages, pending])
 
   const ready = !!config?.base_url && !!config?.model
 
+  const answering = !pending && chats.some((c) => c.id === chatId && c.busy)
+  useEffect(() => {
+    if (!answering) return
+    const timer = setInterval(async () => {
+      try {
+        const list = await api.aiChats()
+        const fresh = await api.aiMessages(chatId)
+        if (active.current === chatId) setMessages((old) => mergeMessages(old, fresh))
+        setChats(list)
+        if (!list.some((c) => c.id === chatId && c.busy)) {
+          setError(null)
+          await refresh()
+        }
+      } catch {
+        return
+      }
+    }, 2500)
+    return () => clearInterval(timer)
+  }, [answering, chatId, refresh])
+
   const send = async (msg: string) => {
     msg = msg.trim()
-    if (!msg || pending) return
-    setPending(msg)
+    if (!msg || pending || answering || !messages) return
+    let chat = chatId
+    const after = messages.at(-1)?.id ?? 0
+    setPending({ chat, text: msg, after })
     setText('')
     setError(null)
     try {
-      const res = await api.aiChat(msg)
-      setMessages((m) => [...(m ?? []), ...res.messages])
+      if (!chat) {
+        chat = (await api.createAIChat(msg)).id
+        setPending({ chat, text: msg, after })
+        if (active.current === 0) {
+          active.current = chat
+          setChatId(chat)
+        }
+        loadChats().catch(() => undefined)
+      }
+      const res = await api.aiChat(chat, msg)
+      if (active.current === chat) setMessages((m) => mergeMessages(m, res.messages))
       if (res.changed) await refresh()
     } catch (e) {
-      setError(errorMessage(e))
-      setText(msg)
+      const stored = chat ? await api.aiMessages(chat).catch(() => null) : []
+      const saved = stored !== null && wasSaved(stored, msg, after)
+      const reason = errorMessage(e)
+      const note = saved
+        ? `Связь прервалась (${reason}), но сообщение дошло — не отправляйте его повторно.`
+        : stored
+          ? reason
+          : `${reason} Сообщение могло дойти — проверьте чат, прежде чем отправлять ещё раз.`
+      if (active.current === chat) {
+        if (stored) setMessages((m) => mergeMessages(m, stored))
+        setError(note)
+        if (!saved) setText((t) => t || msg)
+      } else {
+        unsent.current.set(chat, { text: saved ? '' : msg, error: note })
+        toast(`Чат «${msg.slice(0, 30)}»: ${note}`, 'error')
+      }
+      if (saved) await refresh()
     } finally {
+      await loadChats().catch(() => undefined)
       setPending(null)
     }
   }
+
+  const removeChat = async () => {
+    if (!deleting) return
+    const id = deleting.id
+    setDeleting(null)
+    try {
+      await api.deleteAIChat(id)
+      const list = await loadChats()
+      if (id === active.current) openChat(list[0]?.id ?? 0)
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }
+
+  const mine = pending?.chat === chatId ? pending : null
+  const waiting = mine && !wasSaved(messages ?? [], mine.text, mine.after) ? mine.text : null
+  const thinking = !!mine || answering
 
   const results = new Map((messages ?? []).filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content]))
 
@@ -91,19 +198,13 @@ export function AssistantView() {
         subtitle="ИИ, который сам раскладывает зарплату, правит статьи и собирает шаблоны"
         icon="robot"
         actions={
-          <div className="flex gap-2">
-            {messages && messages.length > 0 && (
-              <Button
-                variant="ghost"
-                icon="trash"
-                onClick={async () => {
-                  await api.clearAI()
-                  setMessages([])
-                }}
-              >
-                Очистить
-              </Button>
-            )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="gold" icon="plus" disabled={!chatId} onClick={() => openChat(0)}>
+              Новый чат
+            </Button>
+            <Button variant="ghost" icon="script" disabled={chats.length === 0} onClick={() => setShowHistory(true)}>
+              История
+            </Button>
             <Button icon="settings-cog" onClick={() => setShowConfig((v) => !v)}>
               Подключение
             </Button>
@@ -126,7 +227,7 @@ export function AssistantView() {
           <Spinner />
         ) : (
           <div className="flex flex-1 flex-col gap-3">
-            {messages.length === 0 && !pending && (
+            {messages.length === 0 && !thinking && (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center">
                 <Icon name="robot-happy" size={48} className="text-gold" />
                 <p className="max-w-md text-sm text-muted">
@@ -144,14 +245,12 @@ export function AssistantView() {
               </div>
             )}
             {messages.map((m) => (m.role === 'tool' ? null : <Bubble key={m.id} m={m} results={results} me={me} />))}
-            {pending && (
-              <>
-                <Bubble m={{ id: -1, role: 'user', content: pending, tool_calls: '', tool_call_id: '', author: me, created_at: '' }} results={results} me={me} />
-                <div className="flex items-center gap-2 text-sm text-muted">
-                  <Icon name="robot" size={18} className="text-gold" />
-                  <span className="animate-blink">думает…</span>
-                </div>
-              </>
+            {waiting && <Bubble m={{ id: -1, chat_id: chatId, role: 'user', content: waiting, tool_calls: '', tool_call_id: '', author: me, created_at: '' }} results={results} me={me} />}
+            {thinking && (
+              <div className="flex items-center gap-2 text-sm text-muted">
+                <Icon name="robot" size={18} className="text-gold" />
+                <span className="animate-blink">думает…</span>
+              </div>
             )}
             <div ref={bottom} />
           </div>
@@ -177,14 +276,36 @@ export function AssistantView() {
               }
             }}
             placeholder={ready ? 'Например: разложи последнюю зарплату по шаблону' : 'Сначала настройте подключение'}
-            disabled={!ready || !!pending}
+            disabled={!ready || !!pending || answering}
             aria-label="Сообщение помощнику"
           />
-          <Button variant="gold" icon="send" type="submit" disabled={!ready || !!pending || !text.trim()} aria-label="Отправить">
+          <Button variant="gold" icon="send" type="submit" disabled={!ready || !!pending || answering || !text.trim()} aria-label="Отправить">
             <span className="hidden sm:inline">Отправить</span>
           </Button>
         </form>
       </Panel>
+
+      <Modal open={showHistory} onClose={() => setShowHistory(false)} title="История чатов" icon="script">
+        <ul className="flex flex-col divide-y-2 divide-edge">
+          {chats.map((c) => (
+            <li key={c.id} className="flex items-center gap-2 py-1">
+              <button type="button" aria-current={c.id === chatId} className="min-w-0 flex-1 cursor-pointer py-1 text-left hover:text-gold" onClick={() => openChat(c.id)}>
+                <span className={`block truncate text-sm ${c.id === chatId ? 'text-gold' : ''}`}>{c.title}</span>
+                <span className="block text-[11px] text-faint">{formatDate(c.updated_at.slice(0, 10))}</span>
+              </button>
+              {pending?.chat !== c.id && !c.busy && <IconButton icon="trash" label="Удалить чат" onClick={() => setDeleting(c)} />}
+            </li>
+          ))}
+        </ul>
+        {chats.length === 0 && <p className="text-sm text-faint">Чатов пока нет.</p>}
+      </Modal>
+      <ConfirmModal
+        open={!!deleting}
+        title="Удалить чат?"
+        message={deleting && `«${deleting.title}» удалится вместе с перепиской. Сделанные помощником изменения в бюджете останутся.`}
+        onClose={() => setDeleting(null)}
+        onConfirm={removeChat}
+      />
     </>
   )
 }
@@ -204,7 +325,11 @@ function Bubble({ m, results, me }: { m: AIMessage; results: Map<string, string>
     <div className="flex gap-2">
       <Icon name="robot" size={20} className="mt-1 text-gold" />
       <div className="flex min-w-0 max-w-[90%] flex-col gap-1.5">
-        {m.content && <div className={`panel-inset px-3 py-2 text-sm whitespace-pre-wrap ${m.content.startsWith('⚠') ? 'text-danger' : ''}`}>{m.content}</div>}
+        {m.content && (
+          <div className={`panel-inset px-3 py-2 text-sm ${m.content.startsWith('⚠') ? 'text-danger' : ''}`}>
+            <Markdown text={m.content} />
+          </div>
+        )}
         {calls.map((c) => {
           const raw = results.get(c.id) ?? ''
           let failed = ''

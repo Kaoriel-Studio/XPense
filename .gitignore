@@ -7,6 +7,7 @@
 web/node_modules/
 web/dist/
 *.pdf
+/img*.png
 /scripts/personal/
 web/.vitest/
 .env

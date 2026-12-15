@@ -342,8 +342,16 @@ export interface AIToolCall {
   function: { name: string; arguments: string }
 }
 
+export interface AIChat {
+  id: number
+  title: string
+  updated_at: string
+  busy: boolean
+}
+
 export interface AIMessage {
   id: number
+  chat_id: number
   role: 'user' | 'assistant' | 'tool'
   content: string
   tool_calls: string

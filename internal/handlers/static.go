@@ -15,6 +15,11 @@ func spaHandler(dir string) http.Handler {
 		clean := path.Clean("/" + r.URL.Path)
 		full := filepath.Join(dir, filepath.FromSlash(clean))
 		info, err := os.Stat(full)
+		if err != nil && strings.HasPrefix(clean, "/assets/") {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil || info.IsDir() {
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, index)

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -188,11 +189,12 @@ func TestFamilyChatKnowsAuthor(t *testing.T) {
 	if code, _ := admin.do("PUT", "/api/ai/config", map[string]any{"base_url": llm.URL + "/v1", "model": "m", "system_prompt": ""}); code != http.StatusOK {
 		t.Fatal("config failed")
 	}
-	if code, out := admin.do("POST", "/api/ai/chat", map[string]string{"message": "привет"}); code != http.StatusOK {
+	code, out := admin.do("POST", "/api/ai/chat", map[string]string{"message": "привет"})
+	if code != http.StatusOK {
 		t.Fatalf("chat: %d %v", code, out)
 	}
 	var msgs []map[string]any
-	admin.json("GET", "/api/ai/messages", nil, &msgs)
+	admin.json("GET", fmt.Sprintf("/api/ai/chats/%.0f/messages", out["chat_id"]), nil, &msgs)
 	if len(msgs) == 0 || msgs[0]["author"] != "Рома" {
 		t.Fatalf("author not stored: %v", msgs)
 	}

@@ -217,6 +217,19 @@ ALTER TABLE savings_transactions ADD COLUMN is_transfer INTEGER NOT NULL DEFAULT
 ALTER TABLE savings_transactions ADD COLUMN peer_id INTEGER REFERENCES savings_transactions(id) ON DELETE SET NULL;
 CREATE INDEX idx_savings_tx_peer ON savings_transactions(peer_id);
 `,
+	`
+CREATE TABLE ai_chats (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	title      TEXT NOT NULL,
+	created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+	updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+INSERT INTO ai_chats (id, title, created_at, updated_at)
+SELECT 1, 'Прежний чат', MIN(created_at), MAX(created_at) FROM ai_messages HAVING COUNT(*) > 0;
+ALTER TABLE ai_messages ADD COLUMN chat_id INTEGER REFERENCES ai_chats(id) ON DELETE CASCADE;
+UPDATE ai_messages SET chat_id = 1;
+CREATE INDEX idx_ai_messages_chat ON ai_messages(chat_id);
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

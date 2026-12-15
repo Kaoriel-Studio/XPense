@@ -4,18 +4,19 @@ import { useRoute } from './lib/router'
 import { Layout } from './components/Layout'
 import { Button, Spinner } from './components/ui'
 import { Icon } from './components/Icon'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { Dashboard } from './views/Dashboard'
 import { IncomeView } from './views/IncomeView'
 import { ExpensesView } from './views/ExpensesView'
 import { SavingsView } from './views/SavingsView'
 import { TemplatesView } from './views/TemplatesView'
 import { HeroView } from './views/HeroView'
-import { AssistantView } from './views/AssistantView'
 import { AuthGate } from './components/AuthScreen'
 import { FamilyView } from './views/FamilyView'
 import { AdminView } from './views/AdminView'
 import { useSession } from './lib/session'
 
+const AssistantView = lazy(() => import('./views/AssistantView').then((m) => ({ default: m.AssistantView })))
 const AnalyticsView = lazy(() => import('./views/AnalyticsView').then((m) => ({ default: m.AnalyticsView })))
 
 function Screen() {
@@ -58,7 +59,11 @@ function Screen() {
         body = <HeroView />
         break
       case 'assistant':
-        body = <AssistantView />
+        body = (
+          <Suspense fallback={<Spinner />}>
+            <AssistantView />
+          </Suspense>
+        )
         break
       case 'family':
         body = <FamilyView />
@@ -73,7 +78,11 @@ function Screen() {
         body = <Dashboard />
     }
 
-  return <Layout route={route.name}>{body}</Layout>
+  return (
+    <Layout route={route.name}>
+      <ErrorBoundary key={route.name}>{body}</ErrorBoundary>
+    </Layout>
+  )
 }
 
 function Budget() {

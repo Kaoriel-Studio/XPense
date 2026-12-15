@@ -191,11 +191,12 @@ func history(stored []db.AIMessage) []message {
 }
 
 type Result struct {
+	ChatID   int64          `json:"chat_id"`
 	Messages []db.AIMessage `json:"messages"`
 	Changed  bool           `json:"changed"`
 }
 
-func (a *Agent) Chat(ctx context.Context, text string) (Result, error) {
+func (a *Agent) Chat(ctx context.Context, chatID int64, text string) (Result, error) {
 	var res Result
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -211,17 +212,36 @@ func (a *Agent) Chat(ctx context.Context, text string) (Result, error) {
 	if cfg.BaseURL == "" || cfg.Model == "" {
 		return res, ErrNotConfigured
 	}
-	firstID, err := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "user", Content: text, Author: a.Author})
+	if chatID == 0 {
+		if chatID, err = a.Store.CreateAIChat(ctx, text); err != nil {
+			return res, err
+		}
+	}
+	unlock, err := a.Store.LockAIChat(chatID)
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
+	if err := a.Store.AIChatExists(ctx, chatID); err != nil {
+		return res, err
+	}
+	res.ChatID = chatID
+	saveCtx := context.WithoutCancel(ctx)
+	save := func(m db.AIMessage) (int64, error) {
+		m.ChatID = chatID
+		return a.Store.AddAIMessage(saveCtx, m)
+	}
+	firstID, err := save(db.AIMessage{Role: "user", Content: text, Author: a.Author})
 	if err != nil {
 		return res, err
 	}
 	collect := func() (Result, error) {
-		msgs, err := a.Store.AIMessages(ctx, firstID-1, 500)
+		msgs, err := a.Store.AIMessages(saveCtx, chatID, firstID-1, 500)
 		res.Messages = msgs
 		return res, err
 	}
 
-	stored, err := a.Store.AIMessages(ctx, 0, historyLen)
+	stored, err := a.Store.AIMessages(ctx, chatID, 0, historyLen)
 	if err != nil {
 		return res, err
 	}
@@ -231,7 +251,7 @@ func (a *Agent) Chat(ctx context.Context, text string) (Result, error) {
 	for round := 0; round < maxRounds; round++ {
 		reply, err := a.complete(ctx, cfg, msgs, true)
 		if err != nil {
-			if _, serr := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "assistant", Content: errorPrefix + errorText(err)}); serr != nil {
+			if _, serr := save(db.AIMessage{Role: "assistant", Content: errorPrefix + errorText(err)}); serr != nil {
 				return res, serr
 			}
 			return collect()
@@ -246,7 +266,7 @@ func (a *Agent) Chat(ctx context.Context, text string) (Result, error) {
 			raw, _ := json.Marshal(reply.ToolCalls)
 			calls = string(raw)
 		}
-		if _, err := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "assistant", Content: reply.Content, ToolCalls: calls}); err != nil {
+		if _, err := save(db.AIMessage{Role: "assistant", Content: reply.Content, ToolCalls: calls}); err != nil {
 			return res, err
 		}
 		msgs = append(msgs, message{Role: "assistant", Content: reply.Content, ToolCalls: reply.ToolCalls})
@@ -256,13 +276,13 @@ func (a *Agent) Chat(ctx context.Context, text string) (Result, error) {
 		for _, c := range reply.ToolCalls {
 			out, changed := tools.run(ctx, c.Function.Name, c.Function.Arguments)
 			res.Changed = res.Changed || changed
-			if _, err := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "tool", Content: out, ToolCallID: c.ID}); err != nil {
+			if _, err := save(db.AIMessage{Role: "tool", Content: out, ToolCallID: c.ID}); err != nil {
 				return res, err
 			}
 			msgs = append(msgs, message{Role: "tool", Content: out, ToolCallID: c.ID})
 		}
 	}
-	if _, err := a.Store.AddAIMessage(ctx, db.AIMessage{Role: "assistant", Content: "Я сделал много шагов подряд и остановился. Напишите, продолжить ли."}); err != nil {
+	if _, err := save(db.AIMessage{Role: "assistant", Content: "Я сделал много шагов подряд и остановился. Напишите, продолжить ли."}); err != nil {
 		return res, err
 	}
 	return collect()

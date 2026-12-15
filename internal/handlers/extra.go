@@ -1,14 +1,16 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
-	"xpense/internal/ai"
 
+	"xpense/internal/ai"
 	"xpense/internal/db"
+	"xpense/internal/models"
 )
 
 func (a *API) gameState(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +138,46 @@ func (a *API) testAI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"reply": reply})
 }
 
+func (a *API) createAIChat(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Title string `json:"title"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		writeError(w, r, models.Invalid("укажите название чата"))
+		return
+	}
+	id, err := a.store(r).CreateAIChat(r.Context(), in.Title)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]int64{"id": id})
+}
+
+func (a *API) aiChats(w http.ResponseWriter, r *http.Request) {
+	chats, err := a.store(r).AIChats(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chats)
+}
+
 func (a *API) aiMessages(w http.ResponseWriter, r *http.Request) {
-	msgs, err := a.store(r).AIMessages(r.Context(), 0, 200)
+	id, err := idParam(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.store(r).AIChatExists(r.Context(), id); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	msgs, err := a.store(r).AIMessages(r.Context(), id, 0, 200)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -145,23 +185,33 @@ func (a *API) aiMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, msgs)
 }
 
-func (a *API) clearAIMessages(w http.ResponseWriter, r *http.Request) {
-	if err := a.store(r).ClearAIMessages(r.Context()); err != nil {
+func (a *API) deleteAIChat(w http.ResponseWriter, r *http.Request) {
+	id, err := idParam(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.store(r).DeleteAIChat(r.Context(), id); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
+const aiRunTimeout = 270 * time.Second
+
 func (a *API) aiChat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		ChatID  int64  `json:"chat_id"`
 		Message string `json:"message"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	res, err := a.agent(r).Chat(r.Context(), in.Message)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), aiRunTimeout)
+	defer cancel()
+	res, err := a.agent(r).Chat(ctx, in.ChatID, in.Message)
 	if err != nil {
 		writeError(w, r, err)
 		return

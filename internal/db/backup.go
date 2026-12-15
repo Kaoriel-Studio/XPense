@@ -25,6 +25,7 @@ var backupTables = []string{
 	"game_ledger",
 	"game_inventory",
 	"game_equipped",
+	"ai_chats",
 	"ai_messages",
 }
 
