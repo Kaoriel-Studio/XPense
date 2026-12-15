@@ -11,8 +11,8 @@ import (
 
 const goalSelect = `
 SELECT g.id, g.name, g.icon, g.color, g.target, g.note, g.kind, g.due_date, g.archived, g.created_at,
-       COALESCE(SUM(CASE WHEN t.kind = 'deposit' THEN t.amount END), 0),
-       COALESCE(SUM(CASE WHEN t.kind = 'withdrawal' THEN t.amount END), 0)
+       COALESCE(SUM(CASE WHEN t.kind = 'deposit' THEN t.amount WHEN t.is_transfer = 1 THEN -t.amount END), 0),
+       COALESCE(SUM(CASE WHEN t.kind = 'withdrawal' AND t.is_transfer = 0 THEN t.amount END), 0)
 FROM savings_goals g
 LEFT JOIN savings_transactions t ON t.goal_id = g.id`
 
@@ -99,7 +99,7 @@ func (s *Store) DeleteGoal(ctx context.Context, id int64) error {
 }
 
 const txSelect = `
-SELECT t.id, t.goal_id, g.name, t.kind, t.amount, t.date, t.note, t.allocation_id, a.income_id, i.title, t.created_at
+SELECT t.id, t.goal_id, g.name, t.kind, t.amount, t.date, t.note, t.allocation_id, a.income_id, i.title, t.created_at, t.is_transfer
 FROM savings_transactions t
 JOIN savings_goals g ON g.id = t.goal_id
 LEFT JOIN allocations a ON a.id = t.allocation_id
@@ -109,7 +109,7 @@ func scanTx(sc interface{ Scan(...any) error }) (models.SavingsTransaction, erro
 	var t models.SavingsTransaction
 	var allocID, incomeID sql.NullInt64
 	var incomeTitle sql.NullString
-	err := sc.Scan(&t.ID, &t.GoalID, &t.GoalName, &t.Kind, &t.Amount, &t.Date, &t.Note, &allocID, &incomeID, &incomeTitle, &t.CreatedAt)
+	err := sc.Scan(&t.ID, &t.GoalID, &t.GoalName, &t.Kind, &t.Amount, &t.Date, &t.Note, &allocID, &incomeID, &incomeTitle, &t.CreatedAt, &t.Transfer)
 	t.AllocationID, t.IncomeID, t.IncomeTitle = nullInt(allocID), nullInt(incomeID), nullStr(incomeTitle)
 	return t, err
 }
@@ -185,25 +185,41 @@ func (s *Store) DeleteTransaction(ctx context.Context, id int64) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		var goalID, amount int64
 		var kind string
-		var allocID sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT goal_id, kind, amount, allocation_id FROM savings_transactions WHERE id = ?`, id).
-			Scan(&goalID, &kind, &amount, &allocID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return models.ErrNotFound
+		var allocID, peerID sql.NullInt64
+		load := func(id int64) error {
+			err := tx.QueryRowContext(ctx, `SELECT goal_id, kind, amount, allocation_id, peer_id FROM savings_transactions WHERE id = ?`, id).
+				Scan(&goalID, &kind, &amount, &allocID, &peerID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return models.ErrNotFound
+			}
+			return err
 		}
-		if err != nil {
+		if err := load(id); err != nil {
 			return err
 		}
 		if allocID.Valid {
 			return models.Conflict("это пополнение пришло из дохода — удалите его в карточке дохода")
 		}
-		if kind == models.TxDeposit {
-			if err := ensureGoalCanLose(ctx, tx, goalID, amount); err != nil {
+		ids := []int64{id}
+		if peerID.Valid {
+			ids = append(ids, peerID.Int64)
+		}
+		for _, row := range ids {
+			if err := load(row); err != nil {
+				return err
+			}
+			if kind == models.TxDeposit {
+				if err := ensureGoalCanLose(ctx, tx, goalID, amount); err != nil {
+					return err
+				}
+			}
+		}
+		for _, row := range ids {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM savings_transactions WHERE id = ?`, row); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM savings_transactions WHERE id = ?`, id)
-		return err
+		return nil
 	})
 }
 
@@ -212,8 +228,9 @@ func (s *Store) UpdateTransaction(ctx context.Context, id int64, in models.Savin
 		var goalID, amount int64
 		var kind string
 		var allocID sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT goal_id, kind, amount, allocation_id FROM savings_transactions WHERE id = ?`, id).
-			Scan(&goalID, &kind, &amount, &allocID)
+		var transfer bool
+		err := tx.QueryRowContext(ctx, `SELECT goal_id, kind, amount, allocation_id, is_transfer FROM savings_transactions WHERE id = ?`, id).
+			Scan(&goalID, &kind, &amount, &allocID, &transfer)
 		if errors.Is(err, sql.ErrNoRows) {
 			return models.ErrNotFound
 		}
@@ -222,6 +239,9 @@ func (s *Store) UpdateTransaction(ctx context.Context, id int64, in models.Savin
 		}
 		if allocID.Valid {
 			return models.Conflict("это пополнение пришло из дохода — меняйте его в карточке дохода")
+		}
+		if transfer {
+			return models.Conflict("перевод нельзя изменить — удалите его и сделайте заново")
 		}
 		effect := func(k string, a int64) int64 {
 			if k == models.TxDeposit {

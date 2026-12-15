@@ -512,6 +512,28 @@ func (a *API) createTransaction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, t)
 }
 
+func (a *API) transferSavings(w http.ResponseWriter, r *http.Request) {
+	id, err := idParam(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var in models.SavingsTransferInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := in.Validate(); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.store(r).Transfer(r.Context(), id, in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *API) deleteTransaction(w http.ResponseWriter, r *http.Request) {
 	id, err := idParam(r)
 	if err != nil {

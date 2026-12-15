@@ -6,7 +6,7 @@ import { formatDate, money, pct } from '../lib/format'
 import { daysUntil, dueLabel } from '../lib/goals'
 import { Button, ConfirmModal, Empty, IconButton, PageHeader, Panel, SegmentBar } from '../components/ui'
 import { Chest, Icon } from '../components/Icon'
-import { GoalLogModal, GoalModal, TransactionModal, TxList, outLabel } from '../components/SavingsForms'
+import { GoalLogModal, GoalModal, TransactionModal, TransferModal, TxList, outLabel } from '../components/SavingsForms'
 
 type Dialog =
   | { type: 'new'; kind: GoalKind }
@@ -14,6 +14,7 @@ type Dialog =
   | { type: 'delete'; goal: SavingsGoal }
   | { type: 'tx'; goal: SavingsGoal; kind: TxKind }
   | { type: 'log'; goal: SavingsGoal }
+  | { type: 'transfer'; goal: SavingsGoal }
 
 export function SavingsView({ params }: { params: URLSearchParams }) {
   const { goals, summary, version, mutate } = useData()
@@ -35,7 +36,7 @@ export function SavingsView({ params }: { params: URLSearchParams }) {
   const longTotal = long.reduce((s, g) => s + g.balance, 0)
   const longTargets = long.reduce((s, g) => s + g.target, 0)
   const shortTotal = short.reduce((s, g) => s + g.balance, 0)
-  const shortNeed = short.reduce((s, g) => s + Math.max(g.target - g.balance - g.withdrawn, 0), 0)
+  const shortNeed = short.reduce((s, g) => s + (isSpentOut(g) ? 0 : Math.max(g.target - g.balance - g.withdrawn, 0)), 0)
 
   const setArchived = (g: SavingsGoal, isArchived: boolean) =>
     mutate(
@@ -51,6 +52,7 @@ export function SavingsView({ params }: { params: URLSearchParams }) {
       onEdit={() => setDialog({ type: 'edit', goal: g })}
       onDelete={() => setDialog({ type: 'delete', goal: g })}
       onTx={(kind) => setDialog({ type: 'tx', goal: g, kind })}
+      onTransfer={goals.some((o) => !o.archived && o.id !== g.id) ? () => setDialog({ type: 'transfer', goal: g }) : undefined}
       onArchive={(a) => setArchived(g, a)}
     />
   )
@@ -142,6 +144,7 @@ export function SavingsView({ params }: { params: URLSearchParams }) {
       {dialog?.type === 'new' && <GoalModal defaultKind={dialog.kind} onClose={close} />}
       {dialog?.type === 'edit' && <GoalModal goal={dialog.goal} onClose={close} />}
       {dialog?.type === 'tx' && <TransactionModal goal={dialog.goal} defaultKind={dialog.kind} onClose={close} />}
+      {dialog?.type === 'transfer' && <TransferModal goal={dialog.goal} onClose={close} />}
       {dialog?.type === 'log' && <GoalLogModal goal={goals.find((g) => g.id === dialog.goal.id) ?? dialog.goal} onClose={close} />}
       <ConfirmModal
         open={dialog?.type === 'delete'}
@@ -185,12 +188,15 @@ function Section({ title, hint, icon, tone, onAdd, empty, children }: { title: s
   )
 }
 
+const isSpentOut = (g: SavingsGoal) => g.kind === 'short' && g.balance === 0 && g.deposited > 0
+
 function GoalCard({
   goal: g,
   onLog,
   onEdit,
   onDelete,
   onTx,
+  onTransfer,
   onArchive,
 }: {
   goal: SavingsGoal
@@ -198,6 +204,7 @@ function GoalCard({
   onEdit: () => void
   onDelete: () => void
   onTx: (kind: TxKind) => void
+  onTransfer?: () => void
   onArchive: (archived: boolean) => void
 }) {
   const short = g.kind === 'short'
@@ -206,7 +213,7 @@ function GoalCard({
   const progress = hasTarget ? pct(collected, g.target) : 0
   const done = hasTarget && collected >= g.target
   const overdue = short && g.due_date !== '' && daysUntil(g.due_date) < 0
-  const spentOut = short && g.balance === 0 && g.deposited > 0
+  const spentOut = isSpentOut(g)
 
   return (
     <article className="panel flex flex-col gap-3 p-4">
@@ -262,8 +269,8 @@ function GoalCard({
           blocks={20}
         />
         <p className="mt-1 text-[11px] text-faint">
-          {hasTarget && !done && `осталось отложить ${money(g.target - collected)}`}
-          {hasTarget && !done && short && g.withdrawn > 0 && ' · '}
+          {hasTarget && !done && !spentOut && `осталось отложить ${money(g.target - collected)}`}
+          {hasTarget && !done && !spentOut && short && g.withdrawn > 0 && ' · '}
           {short && g.withdrawn > 0 && `потрачено ${money(g.withdrawn)}`}
         </p>
       </div>
@@ -285,6 +292,11 @@ function GoalCard({
             <Button size="sm" icon="arrow-up" className="flex-1" onClick={() => onTx('withdrawal')} disabled={g.balance <= 0}>
               {outLabel(g)}
             </Button>
+            {onTransfer && g.balance > 0 && (
+              <Button size="sm" variant="ghost" icon="arrow-right" className="flex-1" onClick={onTransfer}>
+                Перевести
+              </Button>
+            )}
           </>
         )}
       </div>

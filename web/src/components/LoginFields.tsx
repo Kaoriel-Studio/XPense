@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { caretPosition, formatPhone, isCompletePhone } from '../lib/phone'
 import type { SetupStart } from '../types'
 import { Field } from './ui'
 
@@ -19,6 +20,45 @@ export function CodeInput({ id, value, onChange, autoFocus }: { id: string; valu
       autoFocus={autoFocus}
       required
     />
+  )
+}
+
+export function PhoneField({ value, onChange, autoComplete, autoFocus }: { value: string; onChange: (v: string) => void; autoComplete: 'tel' | 'username'; autoFocus?: boolean }) {
+  const ref = useRef<HTMLInputElement>(null)
+  const digitsAfter = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    const input = ref.current
+    if (!input) return
+    input.setCustomValidity(!value || isCompletePhone(value) ? '' : 'Введите номер полностью')
+    if (digitsAfter.current === null) return
+    const pos = caretPosition(value, digitsAfter.current)
+    input.setSelectionRange(pos, pos)
+    digitsAfter.current = null
+  })
+
+  return (
+    <Field label="Номер телефона" hint="Для России +7 подставится сам. Другая страна — начните с + и кода.">
+      {(id) => (
+        <input
+          ref={ref}
+          id={id}
+          className="pixel-input money"
+          type="tel"
+          inputMode="tel"
+          autoComplete={autoComplete}
+          value={value}
+          onChange={(e) => {
+            const { value: raw, selectionStart } = e.target
+            digitsAfter.current = raw.slice(selectionStart ?? raw.length).replace(/\D/g, '').length
+            onChange(formatPhone(raw))
+          }}
+          placeholder="+7 (999) 123-45-67"
+          required
+          autoFocus={autoFocus}
+        />
+      )}
+    </Field>
   )
 }
 

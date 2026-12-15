@@ -4,7 +4,8 @@ import type { AuthStatus, InviteInfo, SetupStart } from '../types'
 import { errorMessage } from '../lib/store'
 import { clearInviteFromUrl, personName, readInviteToken, SessionContext, type Session } from '../lib/session'
 import { Avatar, Chest, Icon } from './Icon'
-import { AuthenticatorKey, CodeInput, PasswordField } from './LoginFields'
+import { formatPhone } from '../lib/phone'
+import { AuthenticatorKey, CodeInput, PasswordField, PhoneField } from './LoginFields'
 import { Button, Field, FormError, Spinner, Toggle } from './ui'
 
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -100,7 +101,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
           <Spinner />
         )
       ) : invite ? (
-        <InviteSignup token={invite} onDone={setStatus} onCancel={dropInvite} />
+        <InviteSignup
+          token={invite}
+          onDone={(s) => {
+            dropInvite()
+            setStatus(s)
+          }}
+          onCancel={dropInvite}
+        />
       ) : status.setup_required ? (
         <SetupForm tokenRequired={status.setup_token_required} onDone={setStatus} />
       ) : (
@@ -159,16 +167,7 @@ function InviteSignup({ token, onDone, onCancel }: { token: string; onDone: (s: 
       </div>
     )
   if (!info) return <Spinner />
-  return (
-    <SetupForm
-      invite={{ token, info }}
-      onDone={(s) => {
-        clearInviteFromUrl()
-        onDone(s)
-      }}
-      onCancel={onCancel}
-    />
-  )
+  return <SetupForm invite={{ token, info }} onDone={onDone} onCancel={onCancel} />
 }
 
 function InviteForMember({ token, session, onDone }: { token: string; session: Session; onDone: (joined: boolean) => void }) {
@@ -252,7 +251,7 @@ function remember(key: string, value: string) {
 }
 
 function LoginForm({ onDone }: { onDone: (s: AuthStatus) => void }) {
-  const [phone, setPhone] = useState(() => localStorage.getItem('xpense-phone') ?? '')
+  const [phone, setPhone] = useState(() => formatPhone(localStorage.getItem('xpense-phone') ?? ''))
   const [method, setMethod] = useState<Method>(() => (localStorage.getItem('xpense-login') === 'totp' ? 'totp' : 'password'))
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -287,9 +286,7 @@ function LoginForm({ onDone }: { onDone: (s: AuthStatus) => void }) {
         }}
       />
       <FormError message={error} />
-      <Field label="Номер телефона">
-        {(id) => <input id={id} className="pixel-input" type="tel" autoComplete="username" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 999 123-45-67" required autoFocus={!phone} />}
-      </Field>
+      <PhoneField value={phone} onChange={setPhone} autoComplete="username" autoFocus={!phone} />
       {method === 'password' ? (
         <PasswordField label="Пароль" value={password} onChange={setPassword} autoFocus={!!phone} />
       ) : (
@@ -384,9 +381,7 @@ function SetupForm({
         <Field label="Как вас зовут" hint="Видно участникам семьи и помощнику">
           {(id) => <input id={id} className="pixel-input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required autoFocus />}
         </Field>
-        <Field label="Номер телефона">
-          {(id) => <input id={id} className="pixel-input" type="tel" autoComplete={method === 'password' ? 'username' : 'tel'} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 999 123-45-67" required />}
-        </Field>
+        <PhoneField value={phone} onChange={setPhone} autoComplete={method === 'password' ? 'username' : 'tel'} />
         <Field
           label="Как будете входить"
           hint={method === 'password' ? 'Аутентификатор можно подключить позже в настройках.' : 'Пароль не нужен — вход по коду из приложения-аутентификатора.'}

@@ -212,6 +212,11 @@ UPDATE ai_config SET allow_private = 1 WHERE base_url <> '';
 	`
 ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT '';
 `,
+	`
+ALTER TABLE savings_transactions ADD COLUMN is_transfer INTEGER NOT NULL DEFAULT 0 CHECK (is_transfer IN (0, 1));
+ALTER TABLE savings_transactions ADD COLUMN peer_id INTEGER REFERENCES savings_transactions(id) ON DELETE SET NULL;
+CREATE INDEX idx_savings_tx_peer ON savings_transactions(peer_id);
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

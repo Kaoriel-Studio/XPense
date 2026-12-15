@@ -286,6 +286,24 @@ type SavingsTransaction struct {
 	IncomeID     *int64  `json:"income_id"`
 	IncomeTitle  *string `json:"income_title"`
 	CreatedAt    string  `json:"created_at"`
+	Transfer     bool    `json:"transfer"`
+}
+
+type SavingsTransferInput struct {
+	ToGoalID int64  `json:"to_goal_id"`
+	Amount   int64  `json:"amount"`
+	Date     string `json:"date"`
+	Note     string `json:"note"`
+}
+
+func (in *SavingsTransferInput) Validate() error {
+	if in.ToGoalID <= 0 {
+		return Invalid("выберите цель для перевода")
+	}
+	op := SavingsTransactionInput{Kind: TxDeposit, Amount: in.Amount, Date: in.Date, Note: in.Note}
+	err := op.Validate()
+	in.Note = op.Note
+	return err
 }
 
 type SavingsTransactionInput struct {

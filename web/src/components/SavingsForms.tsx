@@ -187,6 +187,74 @@ export function TransactionModal({ goal, defaultKind = 'deposit', tx, onClose }:
   )
 }
 
+export function TransferModal({ goal, onClose }: { goal: SavingsGoal; onClose: () => void }) {
+  const { goals, mutate } = useData()
+  const targets = goals.filter((g) => !g.archived && g.id !== goal.id)
+  const [to, setTo] = useState((targets.find((g) => g.kind === 'long') ?? targets[0])?.id ?? 0)
+  const [amount, setAmount] = useState(centsToInput(goal.balance))
+  const [date, setDate] = useState(todayISO())
+  const [note, setNote] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const cents = parseMoney(amount)
+    if (!cents || cents <= 0) return setError('Введите сумму больше нуля')
+    if (cents > goal.balance) return setError(`Можно перевести не больше ${money(goal.balance)}`)
+    setBusy(true)
+    const ok = await mutate(() => api.transferSavings(goal.id, { to_goal_id: to, amount: cents, date, note }), 'Деньги переведены')
+    setBusy(false)
+    if (ok) onClose()
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Перевести: ${goal.name}`}
+      icon="arrow-right"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Отмена
+          </Button>
+          <Button variant="gold" icon="check" type="submit" form="transfer-form" disabled={busy || !to}>
+            Перевести
+          </Button>
+        </>
+      }
+    >
+      <form id="transfer-form" onSubmit={submit} className="flex flex-col gap-4">
+        <FormError message={error} />
+        <p className="text-xs text-faint">Деньги переедут в другую цель и не посчитаются потраченными.</p>
+        <Field label="Куда">
+          {(id) => (
+            <select id={id} className="pixel-input" value={to} onChange={(e) => setTo(Number(e.target.value))}>
+              {targets.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} — {g.kind === 'short' ? 'резерв' : 'накопления'}, {money(g.balance)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Сумма" hint={`Доступно: ${money(goal.balance)}`}>
+            {(id) => <input id={id} className="pixel-input money text-base" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" required />}
+          </Field>
+          <Field label="Дата">
+            {(id) => <input id={id} type="date" className="pixel-input" value={date} onChange={(e) => setDate(e.target.value)} required />}
+          </Field>
+        </div>
+        <Field label="Заметка (необязательно)">
+          {(id) => <input id={id} className="pixel-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Остаток после покупки" maxLength={400} />}
+        </Field>
+      </form>
+    </Modal>
+  )
+}
+
 export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: SavingsTransaction[]; goals: SavingsGoal[]; showGoal?: boolean; onNavigate?: () => void }) {
   const { mutate } = useData()
   const [editing, setEditing] = useState<SavingsTransaction | null>(null)
@@ -199,7 +267,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
       <ul className="flex flex-col divide-y-2 divide-edge">
         {txs.map((t) => {
           const g = goalOf(t)
-          const what = t.kind === 'deposit' ? 'Пополнение' : g?.kind === 'short' ? 'Трата' : 'Снятие'
+          const what = t.transfer ? 'Перевод' : t.kind === 'deposit' ? 'Пополнение' : g?.kind === 'short' ? 'Трата' : 'Снятие'
           return (
             <li key={t.id} className="flex items-center gap-3 py-2">
               <Icon name={t.kind === 'deposit' ? 'arrow-down' : 'arrow-up'} size={18} className={t.kind === 'deposit' ? 'text-remain' : 'text-spent'} />
@@ -235,8 +303,8 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
                   <Icon name="coins" size={16} />
                 </span>
               ) : (
-                <span className="flex">
-                  <IconButton icon="pencil" label="Изменить операцию" onClick={() => setEditing(t)} />
+                <span className="flex w-[4.5rem] justify-end">
+                  {!t.transfer && <IconButton icon="pencil" label="Изменить операцию" onClick={() => setEditing(t)} />}
                   <IconButton icon="trash" label="Удалить операцию" onClick={() => setConfirm(t)} />
                 </span>
               )}
@@ -248,7 +316,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
       <ConfirmModal
         open={!!confirm}
         title="Удалить операцию?"
-        message={confirm && `Удалить ${confirm.kind === 'deposit' ? 'пополнение' : 'снятие'} на ${money(confirm.amount)} из «${confirm.goal_name}»${confirm.note ? ` («${confirm.note}»)` : ''}?`}
+        message={confirm && `Удалить ${confirm.transfer ? 'перевод (в обеих целях)' : confirm.kind === 'deposit' ? 'пополнение' : 'снятие'} на ${money(confirm.amount)} из «${confirm.goal_name}»${confirm.note ? ` («${confirm.note}»)` : ''}?`}
         onClose={() => setConfirm(null)}
         onConfirm={async () => {
           const c = confirm!

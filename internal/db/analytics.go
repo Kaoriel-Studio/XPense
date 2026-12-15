@@ -54,7 +54,8 @@ func (s *Store) Analytics(ctx context.Context, incomeID int64, from, to string) 
 	if err = s.DB.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount END), 0),
 		       COALESCE(SUM(CASE WHEN kind = 'withdrawal' THEN amount END), 0)
-		FROM savings_transactions WHERE date BETWEEN ? AND ? AND `+longGoalTx, from, to).Scan(&out.Deposits, &out.Withdrawals); err != nil {
+		FROM savings_transactions WHERE date BETWEEN ? AND ? AND `+longGoalTx+`
+		  AND (peer_id IS NULL OR peer_id NOT IN (SELECT id FROM savings_transactions WHERE `+longGoalTx+`))`, from, to).Scan(&out.Deposits, &out.Withdrawals); err != nil {
 		return out, err
 	}
 	if out.ByCategory, err = s.categorySlices(ctx, "i.date BETWEEN ? AND ?", from, to); err != nil {
@@ -210,7 +211,7 @@ func (s *Store) Summary(ctx context.Context, now time.Time) (models.Summary, err
 	var deposited int64
 	if err = s.DB.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(CASE WHEN g.kind = 'long' THEN (CASE WHEN t.kind = 'deposit' THEN t.amount ELSE -t.amount END) END), 0),
-		       COALESCE(SUM(CASE WHEN g.kind = 'long' AND t.kind = 'deposit' THEN t.amount END), 0),
+		       COALESCE(SUM(CASE WHEN g.kind <> 'long' THEN 0 WHEN t.kind = 'deposit' THEN t.amount WHEN t.is_transfer = 1 THEN -t.amount END), 0),
 		       COALESCE(SUM(CASE WHEN g.kind = 'short' THEN (CASE WHEN t.kind = 'deposit' THEN t.amount ELSE -t.amount END) END), 0)
 		FROM savings_transactions t JOIN savings_goals g ON g.id = t.goal_id`).Scan(&out.SavingsBalance, &deposited, &out.ReserveBalance); err != nil {
 		return out, err

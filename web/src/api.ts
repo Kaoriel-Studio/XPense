@@ -139,6 +139,7 @@ export const api = {
   recentTransactions: (limit = 20) => request<SavingsTransaction[]>('GET', `/savings/transactions${qs({ limit })}`),
   createTransaction: (goalId: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
     request<SavingsTransaction>('POST', `/savings/goals/${goalId}/transactions`, t),
+  transferSavings: (goalId: number, t: { to_goal_id: number; amount: number; date: string; note: string }) => request<void>('POST', `/savings/goals/${goalId}/transfer`, t),
   updateTransaction: (id: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
     request<SavingsTransaction>('PUT', `/savings/transactions/${id}`, t),
   deleteTransaction: (id: number) => request<void>('DELETE', `/savings/transactions/${id}`),

@@ -74,6 +74,7 @@ export interface SavingsTransaction {
   income_id: number | null
   income_title: string | null
   created_at: string
+  transfer: boolean
 }
 
 export interface TemplateItem {
