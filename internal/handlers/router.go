@@ -63,6 +63,10 @@ func NewRouter(budgets *db.Budgets, opt Options) http.Handler {
 			r.Use(a.requireAuth)
 			r.Use(middleware.Timeout(30 * time.Second))
 			r.Put("/me", a.updateMe)
+			r.Put("/me/password", a.changePassword)
+			r.Post("/me/totp", a.totpStart)
+			r.Post("/me/totp/confirm", a.totpConfirm)
+			r.Delete("/me/totp", a.totpDisable)
 			r.Route("/family", func(r chi.Router) {
 				r.Get("/", a.getFamily)
 				r.Post("/", a.createFamily)

@@ -25,6 +25,7 @@ import type {
   InviteInfo,
   InviteLink,
   AdminUser,
+  IdentityProof,
 } from './types'
 
 export const UNAUTHORIZED_EVENT = 'xpense:unauthorized'
@@ -152,6 +153,11 @@ export const api = {
 
   authStatus: () => request<AuthStatus>('GET', '/auth/status'),
   setupStart: (p: { name: string; phone: string; setup_token?: string; invite?: string }) => request<SetupStart>('POST', '/auth/setup', p),
+  register: (p: { name: string; phone: string; password: string; setup_token?: string; invite?: string }) => request<AuthStatus>('POST', '/auth/setup', p),
+  changePassword: (new_password: string, proof: IdentityProof) => request<AuthStatus>('PUT', '/me/password', { new_password, ...proof }),
+  totpStart: (proof: IdentityProof) => request<SetupStart>('POST', '/me/totp', proof),
+  totpConfirm: (pending_id: string, code: string) => request<AuthStatus>('POST', '/me/totp/confirm', { pending_id, code }),
+  totpDisable: (password: string) => request<AuthStatus>('DELETE', '/me/totp', { password }),
   inviteInfo: (token: string) => request<InviteInfo>('GET', `/auth/invite/${encodeURIComponent(token)}`),
   updateMe: (name: string) => request<AuthStatus>('PUT', '/me', { name }),
 
@@ -170,7 +176,7 @@ export const api = {
   adminResetUser: (id: number) => request<InviteLink>('POST', `/admin/users/${id}/reset`),
   adminDeleteUser: (id: number) => request<void>('DELETE', `/admin/users/${id}`),
   setupConfirm: (pending_id: string, code: string) => request<AuthStatus>('POST', '/auth/setup/confirm', { pending_id, code }),
-  login: (phone: string, code: string) => request<AuthStatus>('POST', '/auth/login', { phone, code }),
+  login: (phone: string, secret: IdentityProof) => request<AuthStatus>('POST', '/auth/login', { phone, ...secret }),
   logout: () => request<void>('POST', '/auth/logout'),
 
   game: () => request<GameState>('GET', '/game'),

@@ -209,6 +209,9 @@ ALTER TABLE ai_messages ADD COLUMN author TEXT NOT NULL DEFAULT '';
 ALTER TABLE ai_config ADD COLUMN allow_private INTEGER NOT NULL DEFAULT 0 CHECK (allow_private IN (0, 1));
 UPDATE ai_config SET allow_private = 1 WHERE base_url <> '';
 `,
+	`
+ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT '';
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

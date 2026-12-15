@@ -4,7 +4,8 @@ import type { AuthStatus, InviteInfo, SetupStart } from '../types'
 import { errorMessage } from '../lib/store'
 import { clearInviteFromUrl, personName, readInviteToken, SessionContext, type Session } from '../lib/session'
 import { Avatar, Chest, Icon } from './Icon'
-import { Button, Field, FormError, Spinner } from './ui'
+import { AuthenticatorKey, CodeInput, PasswordField } from './LoginFields'
+import { Button, Field, FormError, Spinner, Toggle } from './ui'
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null)
@@ -235,26 +236,25 @@ function InviteForMember({ token, session, onDone }: { token: string; session: S
   )
 }
 
-function CodeInput({ id, value, onChange, autoFocus }: { id: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
-  return (
-    <input
-      id={id}
-      className="pixel-input money text-center !text-2xl tracking-[0.4em]"
-      inputMode="numeric"
-      autoComplete="one-time-code"
-      pattern="[0-9 ]*"
-      maxLength={7}
-      value={value}
-      onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-      placeholder="000000"
-      autoFocus={autoFocus}
-      required
-    />
-  )
+type Method = 'password' | 'totp'
+
+const METHODS: { value: Method; label: string }[] = [
+  { value: 'password', label: 'Пароль' },
+  { value: 'totp', label: 'Аутентификатор' },
+]
+
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    return
+  }
 }
 
 function LoginForm({ onDone }: { onDone: (s: AuthStatus) => void }) {
   const [phone, setPhone] = useState(() => localStorage.getItem('xpense-phone') ?? '')
+  const [method, setMethod] = useState<Method>(() => (localStorage.getItem('xpense-login') === 'totp' ? 'totp' : 'password'))
+  const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -263,11 +263,9 @@ function LoginForm({ onDone }: { onDone: (s: AuthStatus) => void }) {
     e.preventDefault()
     setBusy(true)
     try {
-      const s = await api.login(phone, code)
-      try {
-        localStorage.setItem('xpense-phone', phone)
-      } catch {
-      }
+      const s = await api.login(phone, method === 'totp' ? { code } : { password })
+      remember('xpense-phone', phone)
+      remember('xpense-login', method)
       onDone(s)
     } catch (err) {
       setError(errorMessage(err))
@@ -280,17 +278,29 @@ function LoginForm({ onDone }: { onDone: (s: AuthStatus) => void }) {
   return (
     <form onSubmit={submit} className="panel flex flex-col gap-4 p-5">
       <h2 className="font-pixel text-xl">Вход</h2>
+      <Toggle
+        value={method}
+        options={METHODS}
+        onChange={(m) => {
+          setMethod(m)
+          setError(null)
+        }}
+      />
       <FormError message={error} />
       <Field label="Номер телефона">
-        {(id) => <input id={id} className="pixel-input" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 999 123-45-67" required autoFocus={!phone} />}
+        {(id) => <input id={id} className="pixel-input" type="tel" autoComplete="username" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 999 123-45-67" required autoFocus={!phone} />}
       </Field>
-      <Field label="Код из приложения-аутентификатора" hint="Google Authenticator, Яндекс Ключ, Aegis, 1Password…">
-        {(id) => <CodeInput id={id} value={code} onChange={setCode} autoFocus={!!phone} />}
-      </Field>
-      <Button variant="gold" icon="check" type="submit" disabled={busy || code.length !== 6}>
+      {method === 'password' ? (
+        <PasswordField label="Пароль" value={password} onChange={setPassword} autoFocus={!!phone} />
+      ) : (
+        <Field label="Код из приложения-аутентификатора" hint="Google Authenticator, Яндекс Ключ, Aegis, 1Password…">
+          {(id) => <CodeInput id={id} value={code} onChange={setCode} autoFocus={!!phone} />}
+        </Field>
+      )}
+      <Button variant="gold" icon="check" type="submit" disabled={busy || (method === 'totp' ? code.length !== 6 : !password)}>
         Войти
       </Button>
-      <p className="text-[11px] leading-relaxed text-faint">Потеряли телефон? Попросите администратора сбросить вход — он пришлёт ссылку, данные сохранятся. Администратор сбрасывает свой вход командой <code className="text-muted">xpense reset-auth</code> на сервере.</p>
+      <p className="text-[11px] leading-relaxed text-faint">Забыли пароль или потеряли телефон? Попросите администратора сбросить вход — он пришлёт ссылку, данные сохранятся. Администратор сбрасывает свой вход командой <code className="text-muted">xpense reset-auth</code> на сервере.</p>
     </form>
   )
 }
@@ -310,16 +320,25 @@ function SetupForm({
   const [phone, setPhone] = useState('')
   const [token, setToken] = useState('')
   const [setup, setSetup] = useState<SetupStart | null>(null)
+  const [method, setMethod] = useState<Method>('password')
+  const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   const start = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     try {
-      setSetup(await api.setupStart(invite ? { name, phone, invite: invite.token } : { name, phone, setup_token: token }))
+      const account = invite ? { name, phone, invite: invite.token } : { name, phone, setup_token: token }
+      if (method === 'password') {
+        const s = await api.register({ ...account, password })
+        remember('xpense-phone', phone)
+        remember('xpense-login', method)
+        onDone(s)
+        return
+      }
+      setSetup(await api.setupStart(account))
       setError(null)
     } catch (err) {
       setError(errorMessage(err))
@@ -334,10 +353,8 @@ function SetupForm({
     setBusy(true)
     try {
       const s = await api.setupConfirm(setup.pending_id, code)
-      try {
-        localStorage.setItem('xpense-phone', setup.phone)
-      } catch {
-      }
+      remember('xpense-phone', setup.phone)
+      remember('xpense-login', 'totp')
       onDone(s)
     } catch (err) {
       setError(errorMessage(err))
@@ -353,10 +370,10 @@ function SetupForm({
     kind === 'family'
       ? `Вас пригласили в семью «${invite?.info.family_name}». Создайте аккаунт: у вас будет личный бюджет и общий семейный.`
       : kind === 'reset'
-        ? 'Администратор сбросил ваш вход. Укажите номер и заново привяжите приложение-аутентификатор — все данные на месте.'
+        ? 'Администратор сбросил ваш вход. Укажите номер и заново выберите, как входить, — все данные на месте.'
         : kind === 'register'
-          ? `${invite?.info.invited_by || 'Администратор'} приглашает вас в XPense. Номер телефона будет логином, пароль не нужен — вход по коду из приложения-аутентификатора.`
-          : 'Первый запуск: вы станете администратором. Номер телефона будет логином, пароль не нужен — вход по коду из приложения-аутентификатора.'
+          ? `${invite?.info.invited_by || 'Администратор'} приглашает вас в XPense. Номер телефона будет логином.`
+          : 'Первый запуск: вы станете администратором. Номер телефона будет логином.'
 
   if (!setup)
     return (
@@ -368,15 +385,22 @@ function SetupForm({
           {(id) => <input id={id} className="pixel-input" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required autoFocus />}
         </Field>
         <Field label="Номер телефона">
-          {(id) => <input id={id} className="pixel-input" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 999 123-45-67" required />}
+          {(id) => <input id={id} className="pixel-input" type="tel" autoComplete={method === 'password' ? 'username' : 'tel'} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 999 123-45-67" required />}
         </Field>
+        <Field
+          label="Как будете входить"
+          hint={method === 'password' ? 'Аутентификатор можно подключить позже в настройках.' : 'Пароль не нужен — вход по коду из приложения-аутентификатора.'}
+        >
+          {() => <Toggle value={method} onChange={setMethod} options={METHODS} />}
+        </Field>
+        {method === 'password' && <PasswordField label="Пароль" value={password} onChange={setPassword} isNew />}
         {tokenRequired && (
           <Field label="Код установки" hint="Значение XPENSE_SETUP_TOKEN из настроек сервера">
             {(id) => <input id={id} className="pixel-input" value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" />}
           </Field>
         )}
         <Button variant="gold" icon="arrow-right" type="submit" disabled={busy}>
-          Дальше
+          {method === 'password' ? 'Зарегистрироваться' : 'Дальше'}
         </Button>
         {onCancel && (
           <button type="button" className="cursor-pointer text-xs text-faint hover:text-muted" onClick={onCancel}>
@@ -389,37 +413,14 @@ function SetupForm({
   return (
     <form onSubmit={confirm} className="panel flex flex-col gap-4 p-5">
       <h2 className="font-pixel text-xl">Привяжите аутентификатор</h2>
-      <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
-        <li>Откройте Google Authenticator (или любой другой) и добавьте аккаунт по QR-коду.</li>
-        <li>Введите 6-значный код, который покажет приложение.</li>
-      </ol>
-      <div className="flex justify-center">
-        <img src={setup.qr} alt="QR-код для приложения-аутентификатора" className="pixelated w-56 bg-white p-2" />
-      </div>
-      <div className="panel-inset p-2 text-center">
-        <div className="label mb-1">Или введите ключ вручную</div>
-        <button
-          type="button"
-          className="money cursor-pointer text-sm break-all text-ink hover:text-gold"
-          title="Скопировать"
-          onClick={() => {
-            navigator.clipboard?.writeText(setup.secret).then(() => setCopied(true))
-          }}
-        >
-          {setup.secret.replace(/(.{4})/g, '$1 ').trim()}
-        </button>
-        {copied && <div className="text-[11px] text-remain">скопировано</div>}
-        <a href={setup.uri} className="mt-1 block text-[11px] text-saved underline md:hidden">
-          Открыть в приложении на этом телефоне
-        </a>
-      </div>
+      <AuthenticatorKey setup={setup} />
       <FormError message={error} />
       <Field label={`Код для ${setup.phone}`}>{(id) => <CodeInput id={id} value={code} onChange={setCode} autoFocus />}</Field>
       <Button variant="gold" icon="check" type="submit" disabled={busy || code.length !== 6}>
         Подтвердить и войти
       </Button>
       <button type="button" className="cursor-pointer text-xs text-faint hover:text-muted" onClick={() => setSetup(null)}>
-        ← Изменить номер
+        ← Назад
       </button>
     </form>
   )

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, backupUrl } from '../api'
 import { personName, useSession } from '../lib/session'
+import { LoginMethodsModal } from './LoginMethods'
 import { href, type RouteName } from '../lib/router'
 import { errorMessage, useData } from '../lib/store'
 import { money } from '../lib/format'
@@ -215,6 +216,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const { settings, summary, mutate, toast } = useData()
   const session = useSession()
   const [name, setName] = useState(session.user.name)
+  const [loginMethods, setLoginMethods] = useState(false)
   const inFamily = session.budget === 'family' && session.family
   const saved = settings.currency ?? 'RUB'
   const all = useMemo(() => allCurrencies(), [])
@@ -256,6 +258,8 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     if (await mutate(() => api.updateSettings({ currency: code, xp_unit: unit }), 'Настройки сохранены')) onClose()
   }
 
+  if (loginMethods) return <LoginMethodsModal onClose={() => setLoginMethods(false)} />
+
   return (
     <Modal
       open
@@ -278,6 +282,9 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
         <Field label="Ваше имя" hint={`Вход по номеру ${session.user.phone}${session.user.is_admin ? ' · администратор' : ''}`}>
           {(id) => <input id={id} className="pixel-input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={personName(session.user)} required />}
         </Field>
+        <Button icon="key" onClick={() => setLoginMethods(true)}>
+          Пароль и аутентификатор
+        </Button>
         {inFamily && <p className="panel-inset p-2 text-xs text-muted">Валюта и курс опыта ниже — для общего бюджета семьи «{session.family?.name}».</p>}
         <Field label="Валюта" hint={<>Пример: <span className="money text-ink">{isCurrencyCode(code) ? currencySample(code) : '—'}</span>. Суммы не пересчитываются — меняется только отображение.</>}>
           {(id) => (

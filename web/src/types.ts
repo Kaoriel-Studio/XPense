@@ -212,7 +212,11 @@ export interface User {
   phone: string
   is_admin: boolean
   created_at: string
+  has_password: boolean
+  has_totp: boolean
 }
+
+export type IdentityProof = { password: string } | { code: string }
 
 export interface FamilyMember {
   id: number

@@ -68,7 +68,7 @@ The clone must have an `origin` it can fetch without a password and no local cha
 Tell the user, briefly:
 
 - the URL to open;
-- that on first visit they enter their phone number and scan a QR code with any TOTP authenticator (Google Authenticator, Yandex Key, Aegis, 1Password…), then confirm with a 6-digit code;
+- that on first visit they enter their name and phone number and set a password, or choose a TOTP authenticator instead (Google Authenticator, Yandex Key, Aegis, 1Password…): scan the QR code and confirm with a 6-digit code;
 - the setup token from the script output: the setup screen asks for it. Show it once, in the chat only. Never commit `.env` or paste the token anywhere else.
 
 You cannot finish the account setup for them: it needs their phone and authenticator.
@@ -93,7 +93,7 @@ Healthy means: `/api/health` answers, `docker compose ps` shows `xpense` as runn
 | Stop / start | `docker compose stop` / `docker compose start` |
 | File backup | `docker compose stop xpense && docker compose cp xpense:/data ./xpense-backup && docker compose start xpense` (copies `xpense.db` and every budget in `budgets/`), or Settings → «Выгрузить базу» per budget in the app |
 | Move data from another install | In the app: Settings → «Выгрузить базу» on the old one, «Загрузить базу» on the new one. Login and AI key are not transferred |
-| Lost authenticator | Regular users: the admin uses Управление → «Сбросить вход» and sends them the link. The admin: `docker compose exec xpense /app/xpense reset-auth` (data is kept; the next visit re-binds the admin with the setup token) |
+| Forgot password or lost authenticator | Regular users: the admin uses Управление → «Сбросить вход» and sends them the link. The admin: `docker compose exec xpense /app/xpense reset-auth` (data is kept; the next visit sets a new password or authenticator for the admin, with the setup token) |
 
 ## Configuration
 

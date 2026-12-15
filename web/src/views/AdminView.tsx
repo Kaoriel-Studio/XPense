@@ -81,7 +81,7 @@ export function AdminView() {
                         {u.phone} · с {formatDate(u.created_at.slice(0, 10))}
                         {u.family_name && <> · семья «{u.family_name}»</>}
                       </div>
-                      {!u.active && <div className="text-[11px] text-planned">вход сброшен — ждёт новой привязки</div>}
+                      {!u.active && <div className="text-[11px] text-planned">вход сброшен — ждёт новой регистрации</div>}
                     </div>
                   </div>
                   {!u.is_admin && (
@@ -101,7 +101,7 @@ export function AdminView() {
           {reset && (
             <div className="mt-3 flex flex-col gap-2">
               <span className="label">Ссылка для {personName(reset.user)}</span>
-              <InviteLinkBox link={reset.link} note="По ней человек заново привяжет телефон, его данные сохранятся." />
+              <InviteLinkBox link={reset.link} note="По ней человек заново задаст способ входа, его данные сохранятся." />
             </div>
           )}
         </Panel>
@@ -138,7 +138,7 @@ export function AdminView() {
         confirmLabel={pending?.kind === 'reset' ? 'Сбросить' : 'Удалить'}
         message={
           pending?.kind === 'reset'
-            ? `${pending ? personName(pending.user) : ''} сразу выйдет на всех устройствах. Вы получите ссылку, по которой он заново привяжет телефон. Данные сохранятся.`
+            ? `${pending ? personName(pending.user) : ''} сразу выйдет на всех устройствах. Вы получите ссылку, по которой он заново задаст пароль или аутентификатор. Данные сохранятся.`
             : `Личный бюджет пользователя будет удалён (на сервере останется архивная копия). Если он был единственным в семье, семья тоже удалится.`
         }
         busy={busy}

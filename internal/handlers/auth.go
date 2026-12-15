@@ -32,6 +32,7 @@ const (
 type pendingSetup struct {
 	name, phone, secret, invite string
 	asAdmin                     bool
+	userID                      int64
 	expires                     time.Time
 }
 
@@ -88,6 +89,7 @@ type Auth struct {
 	mu         sync.Mutex
 	pending    map[string]pendingSetup
 	lim        limiter
+	verifyMu   sync.Mutex
 }
 
 func NewAuth(setupToken string) *Auth {
@@ -197,6 +199,7 @@ func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 		Phone      string `json:"phone"`
 		SetupToken string `json:"setup_token"`
 		Invite     string `json:"invite"`
+		Password   string `json:"password"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, r, err)
@@ -246,12 +249,41 @@ func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, models.Invalid("введите номер телефона, например +7 999 123-45-67"))
 		return
 	}
-	if u, err := a.Core.UserByPhone(r.Context(), phone); err == nil && u.Secret != "" {
+	if u, err := a.Core.UserByPhone(r.Context(), phone); err == nil && u.Active() {
 		writeError(w, r, models.Conflict("этот номер уже зарегистрирован — войдите"))
 		return
 	}
-	p.name, p.phone, p.secret = name, phone, auth.NewSecret()
-	uri := auth.URI(p.secret, phone, issuer)
+	p.name, p.phone = name, phone
+	if in.Password != "" {
+		hash, err := newPasswordHash(in.Password)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		u, err := a.Core.Enroll(r.Context(), db.Enrollment{Name: p.name, Phone: p.phone, PasswordHash: hash, Invite: p.invite, AsAdmin: p.asAdmin}, now)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		a.startSession(w, r, u)
+		return
+	}
+	p.secret = auth.NewSecret()
+	a.offerTOTP(w, r, p)
+}
+
+func newPasswordHash(password string) (string, error) {
+	if n := len([]rune(password)); n < auth.MinPasswordLen {
+		return "", models.Invalid("пароль короче %d символов", auth.MinPasswordLen)
+	} else if n > auth.MaxPasswordLen {
+		return "", models.Invalid("пароль длиннее %d символов", auth.MaxPasswordLen)
+	}
+	return auth.HashPassword(password)
+}
+
+func (a *API) offerTOTP(w http.ResponseWriter, r *http.Request, p pendingSetup) {
+	now := time.Now()
+	uri := auth.URI(p.secret, p.phone, issuer)
 	code, err := qr.Encode(uri, qr.M)
 	if err != nil {
 		writeError(w, r, err)
@@ -274,7 +306,7 @@ func (a *API) setupStart(w http.ResponseWriter, r *http.Request) {
 	a.Auth.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]string{
 		"pending_id": id,
-		"phone":      phone,
+		"phone":      p.phone,
 		"secret":     p.secret,
 		"uri":        uri,
 		"qr":         "data:image/png;base64," + base64.StdEncoding.EncodeToString(code.PNG()),
@@ -299,7 +331,7 @@ func (a *API) setupFinish(w http.ResponseWriter, r *http.Request) {
 	a.Auth.mu.Lock()
 	p, ok := a.Auth.pending[in.PendingID]
 	a.Auth.mu.Unlock()
-	if !ok || now.After(p.expires) {
+	if !ok || p.userID != 0 || now.After(p.expires) {
 		writeError(w, r, models.Invalid("время настройки истекло — начните заново"))
 		return
 	}
@@ -335,53 +367,86 @@ func (a *API) startSession(w http.ResponseWriter, r *http.Request, u db.User) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+var dummyHash = sync.OnceValue(func() string {
+	h, _ := auth.HashPassword(auth.NewToken())
+	return h
+})
+
+func (a *API) attempt(w http.ResponseWriter, r *http.Request, check func(now time.Time) (string, int, error)) bool {
+	a.Auth.verifyMu.Lock()
+	defer a.Auth.verifyMu.Unlock()
+	now := time.Now()
+	ip := clientIP(r)
+	if a.Auth.lim.blocked(ip, now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "слишком много неудачных попыток — подождите 15 минут"})
+		return false
+	}
+	msg, status, err := check(now)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if msg != "" {
+		a.Auth.lim.fail(ip, now)
+		writeJSON(w, status, map[string]string{"error": msg})
+		return false
+	}
+	a.Auth.lim.reset(ip)
+	return true
+}
+
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Phone string `json:"phone"`
-		Code  string `json:"code"`
+		Phone    string `json:"phone"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	now := time.Now()
-	ip := clientIP(r)
-	if a.Auth.lim.blocked(ip, now) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "слишком много неудачных попыток — подождите 15 минут"})
-		return
+	bad := "неверный номер или код"
+	if in.Password != "" {
+		bad = "неверный номер или пароль"
 	}
-	bad := func() {
-		a.Auth.lim.fail(ip, now)
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "неверный номер или код"})
+	var u db.User
+	ok := a.attempt(w, r, func(now time.Time) (string, int, error) {
+		phone, valid := auth.NormalizePhone(in.Phone)
+		if valid {
+			var err error
+			if u, err = a.Core.UserByPhone(r.Context(), phone); err != nil && !errors.Is(err, models.ErrNotFound) {
+				return "", 0, err
+			}
+		}
+		if in.Password != "" {
+			hash := u.PasswordHash
+			if hash == "" {
+				hash = dummyHash()
+			}
+			if !auth.CheckPassword(hash, in.Password) || !u.HasPassword {
+				return bad, http.StatusUnauthorized, nil
+			}
+			return "", 0, nil
+		}
+		if !u.HasTOTP {
+			return bad, http.StatusUnauthorized, nil
+		}
+		step, match := auth.Verify(u.Secret, in.Code, now)
+		if !match {
+			return bad, http.StatusUnauthorized, nil
+		}
+		fresh, err := a.Core.UseStep(r.Context(), u.ID, step)
+		if err != nil {
+			return "", 0, err
+		}
+		if !fresh {
+			return "этот код уже использован — дождитесь следующего", http.StatusUnauthorized, nil
+		}
+		return "", 0, nil
+	})
+	if ok {
+		a.startSession(w, r, u)
 	}
-	phone, ok := auth.NormalizePhone(in.Phone)
-	if !ok {
-		bad()
-		return
-	}
-	u, err := a.Core.UserByPhone(r.Context(), phone)
-	if errors.Is(err, models.ErrNotFound) || (err == nil && u.Secret == "") {
-		bad()
-		return
-	} else if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	step, ok := auth.Verify(u.Secret, in.Code, now)
-	if !ok {
-		bad()
-		return
-	}
-	if fresh, err := a.Core.UseStep(r.Context(), u.ID, step); err != nil {
-		writeError(w, r, err)
-		return
-	} else if !fresh {
-		a.Auth.lim.fail(ip, now)
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "этот код уже использован — дождитесь следующего"})
-		return
-	}
-	a.Auth.lim.reset(ip)
-	a.startSession(w, r, u)
 }
 
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
