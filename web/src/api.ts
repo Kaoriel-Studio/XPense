@@ -192,7 +192,7 @@ export const api = {
   aiMessages: (chatId: number) => request<AIMessage[]>('GET', `/ai/chats/${chatId}/messages`),
   createAIChat: (title: string) => request<{ id: number }>('POST', '/ai/chats', { title }),
   deleteAIChat: (chatId: number) => request<void>('DELETE', `/ai/chats/${chatId}`),
-  aiChat: (chat_id: number, message: string) => request<{ chat_id: number; messages: AIMessage[]; changed: boolean }>('POST', '/ai/chat', { chat_id, message }),
+  aiChat: (chat_id: number, message: string) => request<{ chat_id: number; messages: AIMessage[]; changed: boolean }>('POST', '/ai/chat', { chat_id, message, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
 
   updateStatus: () => request<UpdateStatus>('GET', '/admin/update'),
   checkUpdate: () => request<void>('POST', '/admin/update/check'),

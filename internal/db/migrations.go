@@ -230,6 +230,9 @@ ALTER TABLE ai_messages ADD COLUMN chat_id INTEGER REFERENCES ai_chats(id) ON DE
 UPDATE ai_messages SET chat_id = 1;
 CREATE INDEX idx_ai_messages_chat ON ai_messages(chat_id);
 `,
+	`
+ALTER TABLE ai_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT '';
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

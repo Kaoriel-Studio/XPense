@@ -24,6 +24,7 @@ type AIMessage struct {
 	ToolCalls  string `json:"tool_calls"`
 	ToolCallID string `json:"tool_call_id"`
 	Author     string `json:"author"`
+	Reasoning  string `json:"-"`
 	CreatedAt  string `json:"created_at"`
 }
 
@@ -121,8 +122,8 @@ func (s *Store) DeleteAIChat(ctx context.Context, id int64) error {
 }
 
 func (s *Store) AddAIMessage(ctx context.Context, m AIMessage) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO ai_messages (chat_id, role, content, tool_calls, tool_call_id, author) VALUES (?, ?, ?, ?, ?, ?)`,
-		m.ChatID, m.Role, m.Content, m.ToolCalls, m.ToolCallID, m.Author)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO ai_messages (chat_id, role, content, tool_calls, tool_call_id, author, reasoning) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		m.ChatID, m.Role, m.Content, m.ToolCalls, m.ToolCallID, m.Author, m.Reasoning)
 	if err != nil {
 		return 0, err
 	}
@@ -133,7 +134,7 @@ func (s *Store) AddAIMessage(ctx context.Context, m AIMessage) (int64, error) {
 }
 
 func (s *Store) AIMessages(ctx context.Context, chatID, afterID int64, limit int) ([]AIMessage, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, chat_id, role, content, tool_calls, tool_call_id, author, created_at FROM (
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, chat_id, role, content, tool_calls, tool_call_id, author, reasoning, created_at FROM (
 		SELECT * FROM ai_messages WHERE chat_id = ? AND id > ? ORDER BY id DESC LIMIT ?) ORDER BY id`, chatID, afterID, limit)
 	if err != nil {
 		return nil, err
@@ -142,7 +143,7 @@ func (s *Store) AIMessages(ctx context.Context, chatID, afterID int64, limit int
 	out := []AIMessage{}
 	for rows.Next() {
 		var m AIMessage
-		if err := rows.Scan(&m.ID, &m.ChatID, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.Author, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChatID, &m.Role, &m.Content, &m.ToolCalls, &m.ToolCallID, &m.Author, &m.Reasoning, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

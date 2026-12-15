@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"xpense/internal/models"
@@ -100,11 +101,6 @@ func (s *Store) ListAllocations(ctx context.Context, f AllocationFilter) ([]mode
 		where = append(where, "i.date <= ?")
 		args = append(args, f.To)
 	}
-	if f.Search != "" {
-		where = append(where, "(a.title LIKE ? OR a.note LIKE ? OR i.title LIKE ?)")
-		like := "%" + f.Search + "%"
-		args = append(args, like, like, like)
-	}
 	q := allocationSelect
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
@@ -114,7 +110,8 @@ func (s *Store) ListAllocations(ctx context.Context, f AllocationFilter) ([]mode
 	} else {
 		q += " ORDER BY i.date DESC, a.id DESC"
 	}
-	if f.Limit > 0 {
+	search := foldText(f.Search)
+	if f.Limit > 0 && search == "" {
 		q += " LIMIT ?"
 		args = append(args, f.Limit)
 	}
@@ -129,9 +126,19 @@ func (s *Store) ListAllocations(ctx context.Context, f AllocationFilter) ([]mode
 		if err != nil {
 			return nil, err
 		}
+		if search != "" && !strings.Contains(foldText(a.Title+"\n"+a.Note+"\n"+a.IncomeTitle), search) {
+			continue
+		}
 		out = append(out, a)
+		if f.Limit > 0 && len(out) == f.Limit {
+			break
+		}
 	}
 	return out, rows.Err()
+}
+
+func foldText(s string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "ё", "е")
 }
 
 func (s *Store) GetAllocation(ctx context.Context, id int64) (models.Allocation, error) {
@@ -200,36 +207,26 @@ func (s *Store) CreateAllocations(ctx context.Context, incomeID int64, items []m
 		if err != nil {
 			return err
 		}
-		var total int64
 		for i := range items {
 			if err := resolveRefs(ctx, tx, &items[i]); err != nil {
 				return err
 			}
-			total += items[i].Amount
 		}
-		if short := allocated + total - amount; short > 0 && items[0].TakeFromID != nil {
-			if err := takeFrom(ctx, tx, incomeID, *items[0].TakeFromID, short, 0); err != nil {
+		shares, over := planSources(items, amount-allocated)
+		if over > 0 {
+			return models.Conflict("это на %s больше остатка дохода (%s)", money(over), money(amount-allocated))
+		}
+		for _, sh := range shares {
+			if err := takeFrom(ctx, tx, incomeID, sh.id, sh.need, 0); err != nil {
 				return err
 			}
-			allocated -= short
-		}
-		if allocated+total > amount {
-			return models.Conflict("это на %s больше остатка дохода (%s)", money(allocated+total-amount), money(amount-allocated))
 		}
 		for _, in := range items {
-			res, err := tx.ExecContext(ctx, `INSERT INTO allocations (income_id, kind, title, amount, category_id, savings_goal_id, note, paid, group_name)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, incomeID, in.Kind, in.Title, in.Amount, in.CategoryID, in.SavingsGoalID, in.Note, in.IsPaid(), in.GroupName)
+			id, err := insertAllocation(ctx, tx, incomeID, date, in)
 			if err != nil {
 				return err
 			}
-			id, _ := res.LastInsertId()
 			ids = append(ids, id)
-			if in.Kind == models.KindSavings {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO savings_transactions (goal_id, kind, amount, date, note, allocation_id)
-					VALUES (?, 'deposit', ?, ?, ?, ?)`, *in.SavingsGoalID, in.Amount, date, in.Title, id); err != nil {
-					return err
-				}
-			}
 		}
 		return nil
 	})
@@ -245,6 +242,90 @@ func (s *Store) CreateAllocations(ctx context.Context, incomeID int64, items []m
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+type sourceShare struct {
+	id, need int64
+}
+
+func planSources(items []models.AllocationInput, free int64) (shares []sourceShare, over int64) {
+	var fallback *int64
+	for _, it := range items {
+		if it.TakeFromID != nil {
+			fallback = it.TakeFromID
+			break
+		}
+	}
+	for _, it := range items {
+		src := it.TakeFromID
+		if src == nil {
+			src = fallback
+		}
+		if short := it.Amount - free; short > 0 && src != nil {
+			i := slices.IndexFunc(shares, func(s sourceShare) bool { return s.id == *src })
+			if i < 0 {
+				shares = append(shares, sourceShare{id: *src})
+				i = len(shares) - 1
+			}
+			shares[i].need += short
+			free += short
+		}
+		free -= it.Amount
+	}
+	return shares, max(0, -free)
+}
+
+func insertAllocation(ctx context.Context, tx *sql.Tx, incomeID int64, date string, in models.AllocationInput) (int64, error) {
+	res, err := tx.ExecContext(ctx, `INSERT INTO allocations (income_id, kind, title, amount, category_id, savings_goal_id, note, paid, group_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, incomeID, in.Kind, in.Title, in.Amount, in.CategoryID, in.SavingsGoalID, in.Note, in.IsPaid(), in.GroupName)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil || in.Kind != models.KindSavings {
+		return id, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO savings_transactions (goal_id, kind, amount, date, note, allocation_id)
+		VALUES (?, 'deposit', ?, ?, ?, ?)`, *in.SavingsGoalID, in.Amount, date, in.Title, id)
+	return id, err
+}
+
+func (s *Store) SpendFromEnvelope(ctx context.Context, envelopeID int64, in models.AllocationInput) (models.Allocation, error) {
+	var id int64
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var incomeID int64
+		var category sql.NullInt64
+		var group string
+		err := tx.QueryRowContext(ctx, `SELECT income_id, category_id, group_name FROM allocations WHERE id = ?`, envelopeID).Scan(&incomeID, &category, &group)
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if in.CategoryID == nil {
+			in.CategoryID = nullInt(category)
+		}
+		if in.GroupName == "" {
+			in.GroupName = group
+		}
+		if err := resolveRefs(ctx, tx, &in); err != nil {
+			return err
+		}
+		_, date, _, err := incomeState(ctx, tx, incomeID)
+		if err != nil {
+			return err
+		}
+		if err := takeFrom(ctx, tx, incomeID, envelopeID, in.Amount, 0); err != nil {
+			return err
+		}
+		id, err = insertAllocation(ctx, tx, incomeID, date, in)
+		return err
+	})
+	if err != nil {
+		return models.Allocation{}, err
+	}
+	return s.GetAllocation(ctx, id)
 }
 
 type allocRow struct {
@@ -381,18 +462,5 @@ func takeFrom(ctx context.Context, tx *sql.Tx, incomeID, srcID, need, selfID int
 	if src.amount < need {
 		return models.Conflict("в «%s» только %s, а нужно %s", title, money(src.amount), money(need))
 	}
-	if src.kind == models.KindSavings && src.goalID.Valid {
-		if err := ensureGoalCanLose(ctx, tx, src.goalID.Int64, need); err != nil {
-			return err
-		}
-	}
-	if src.amount == need {
-		_, err = tx.ExecContext(ctx, `DELETE FROM allocations WHERE id = ?`, srcID)
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE allocations SET amount = amount - ? WHERE id = ?`, need, srcID); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE savings_transactions SET amount = amount - ? WHERE allocation_id = ?`, need, srcID)
-	return err
+	return shrinkAllocation(ctx, tx, srcID, src, need)
 }

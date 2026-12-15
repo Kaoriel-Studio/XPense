@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -92,5 +93,27 @@ func TestMissingAssetIsNotFound(t *testing.T) {
 	}
 	if code, body := c.raw("GET", "/some/page", "", nil); code != http.StatusOK || string(body) != "app" {
 		t.Fatalf("page = %d %s", code, body)
+	}
+}
+
+func TestAssistantUsesTheUsersTimeZone(t *testing.T) {
+	var prompts []string
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, after, _ := strings.Cut(string(body), "Today: ")
+		prompts = append(prompts, after[:10])
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"готово"}}]}`)
+	}))
+	t.Cleanup(llm.Close)
+	c := newServer(t, Options{})
+	register(t, c, "")
+	c.do("PUT", "/api/ai/config", map[string]any{"base_url": llm.URL, "model": "m", "system_prompt": ""})
+	for _, zone := range []string{"Pacific/Kiritimati", "Etc/GMT+12", "Nowhere/Bad"} {
+		if code, out := c.do("POST", "/api/ai/chat", map[string]any{"message": "привет", "tz": zone}); code != http.StatusOK {
+			t.Fatalf("%s: %d %v", zone, code, out)
+		}
+	}
+	if prompts[0] <= prompts[1] {
+		t.Fatalf("dates ignore the time zone: %v", prompts)
 	}
 }

@@ -21,20 +21,37 @@ const TOOL_LABEL: Record<string, string> = {
   get_overview: 'Смотрю сводку',
   list_incomes: 'Читаю доходы',
   search_allocations: 'Ищу статьи',
+  goal_history: 'Смотрю историю цели',
   create_income: 'Добавил доход',
+  update_income: 'Изменил доход',
+  spend_from_envelope: 'Списал из конверта',
+  move_money: 'Перенёс деньги',
   add_allocations: 'Добавил статьи',
   update_allocation: 'Изменил статью',
   set_paid: 'Отметил потраченное',
   delete_allocation: 'Удалил статью',
   create_category: 'Создал категорию',
   create_goal: 'Создал цель',
+  update_goal: 'Изменил цель',
+  goal_transaction: 'Записал операцию по цели',
+  transfer_between_goals: 'Перевёл между целями',
+  delete_goal_transaction: 'Отменил операцию по цели',
   save_template: 'Сохранил шаблон',
   delete_template: 'Удалил шаблон',
   apply_template: 'Применил шаблон',
   analytics: 'Считаю итоги',
 }
 
+const READS = new Set(['get_overview', 'list_incomes', 'search_allocations', 'goal_history', 'analytics'])
+
+function toolLabel(name: string, failed: boolean) {
+  const label = TOOL_LABEL[name]
+  if (!label) return name
+  return failed && !READS.has(name) ? `Не ${label[0].toLowerCase()}${label.slice(1)}` : label
+}
+
 const SUGGESTIONS = [
+  'Запиши расход 500 на продукты из конверта «Продукты»',
   'Какие конверты ещё не потрачены?',
   'Разложи последнюю зарплату по шаблону «Обычная ЗП»',
   'Проверь категории в последней зарплате и поправь, где не так',
@@ -341,7 +358,7 @@ function Bubble({ m, results, me }: { m: AIMessage; results: Map<string, string>
             <details key={c.id} className="text-[11px]">
               <summary className={`cursor-pointer list-none ${failed ? 'text-danger' : 'text-muted'}`}>
                 <Icon name={failed ? 'warning-diamond' : 'check'} size={12} className="mr-1 inline" />
-                {TOOL_LABEL[c.function.name] ?? c.function.name}
+                {toolLabel(c.function.name, !!failed)}
                 {failed && `: ${failed}`}
               </summary>
               <pre className="mt-1 max-h-48 overflow-auto bg-bg-deep p-2 text-[10px] whitespace-pre-wrap text-faint">

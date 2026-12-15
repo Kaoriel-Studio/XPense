@@ -204,6 +204,7 @@ func (a *API) aiChat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ChatID  int64  `json:"chat_id"`
 		Message string `json:"message"`
+		Zone    string `json:"tz"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeError(w, r, err)
@@ -211,7 +212,11 @@ func (a *API) aiChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), aiRunTimeout)
 	defer cancel()
-	res, err := a.agent(r).Chat(ctx, in.ChatID, in.Message)
+	agent := a.agent(r)
+	if loc, err := time.LoadLocation(in.Zone); err == nil && in.Zone != "" {
+		agent.Now = func() time.Time { return time.Now().In(loc) }
+	}
+	res, err := agent.Chat(ctx, in.ChatID, in.Message)
 	if err != nil {
 		writeError(w, r, err)
 		return

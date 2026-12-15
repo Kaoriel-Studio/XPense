@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -42,8 +43,8 @@ var itemSchema = obj(map[string]any{
 	"category":     str("expense category name"),
 	"goal":         str("savings goal name (for kind=savings)"),
 	"group":        str("group, e.g. a bank or account"),
-	"paid":         boolean("expense already spent (default false: still in its envelope)"),
-	"take_from_id": integer("when the income has too little left: id of another item of the same income to take the shortfall from"),
+	"paid":         boolean("true = the money is already spent (the user bought or paid for something); false (default) = a plan, the money stays in an envelope"),
+	"take_from_id": integer("id of another item of the same income; covers only the part that does not fit into the income's remaining money"),
 }, "kind", "amount")
 
 var templateItemSchema = obj(map[string]any{
@@ -59,28 +60,47 @@ var templateItemSchema = obj(map[string]any{
 const dateHint = "YYYY-MM-DD"
 
 var toolDefs = []map[string]any{
-	fn("get_overview", "Overview: currency, this month's totals, categories, goals, templates, latest incomes.", obj(map[string]any{})),
-	fn("list_incomes", "Incomes with all their items, newest first.", obj(map[string]any{
-		"limit": integer("how many incomes (default 3)"), "from": str("from date, " + dateHint), "to": str("to date, " + dateHint),
+	fn("get_overview", "Start here. Currency, this month's totals, open envelopes with ids (unspent expenses), categories, goals, templates, latest incomes.", obj(map[string]any{})),
+	fn("list_incomes", "Incomes with all their items, newest first. has_more = true means there are older ones that are not shown.", obj(map[string]any{
+		"limit": integer("how many incomes (default 3, at most 24)"), "from": str("from date, " + dateHint), "to": str("to date, " + dateHint),
 	})),
-	fn("search_allocations", "Search items across all incomes.", obj(map[string]any{
+	fn("search_allocations", "Search items across all incomes, newest first. Case-insensitive; use a short word stem (\"продукт\") to match word forms. total is the sum of the returned items; with has_more = true it is incomplete.", obj(map[string]any{
 		"query": str("text in the title"), "kind": kindEnum,
-		"paid": boolean("only spent (true) or only still in envelopes (false)"), "limit": integer("default 50"),
+		"paid": boolean("only spent (true) or only still in envelopes (false)"), "limit": integer("default 50, at most 200"),
 	})),
 	fn("create_income", "Add an income.", obj(map[string]any{
 		"title": str("title, e.g. \"Salary 28.12\""), "amount": num("amount in major currency units"), "date": str(dateHint), "note": str("note"),
 	}, "title", "amount", "date")),
-	fn("add_allocations", "Add items to an income (no more than what is left, unless take_from_id is set).", obj(map[string]any{
+	fn("spend_from_envelope", "Record spending paid from an existing envelope. In one atomic step it takes the full amount out of the envelope and adds a separate expense to the same income. Works when the income is fully allocated; do not change the envelope yourself before or after. An envelope emptied to zero disappears.", obj(map[string]any{
+		"envelope_id": integer("id of the envelope (an unspent item) to take the money from"),
+		"amount":      num("amount spent, in major currency units"),
+		"title":       str("what the money was spent on, in the user's words"),
+		"category":    str("expense category name (default: the envelope's category)"),
+		"group":       str("group (default: the envelope's group)"),
+		"note":        str("note"),
+		"paid":        boolean("default true; false only when the user is planning and has not spent the money yet"),
+	}, "envelope_id", "amount", "title")),
+	fn("move_money", "Move money between two items of the same income in one atomic step. Use it to rebalance envelopes, and to undo or refund spending: from_id = the paid expense, to_id = the envelope it came from. If that envelope no longer exists, pass new_envelope instead of to_id.", obj(map[string]any{
+		"from_id":      integer("id of the item that gives the money; it disappears when emptied"),
+		"to_id":        integer("id of the item that receives the money"),
+		"new_envelope": str("title of a new envelope to create for the money, instead of to_id"),
+		"amount":       num("amount in major currency units; omit to move everything"),
+	}, "from_id")),
+	fn("update_income", "Change an income: pass only the fields that change. The amount cannot become smaller than the sum of its items.", obj(map[string]any{
+		"id": integer("income id"), "title": str("title"), "amount": num("new total amount in major currency units"), "date": str(dateHint), "note": str("note"),
+	}, "id")),
+	fn("add_allocations", "Add new items to an income, paid for by its remaining (unallocated) money. Fails when the items do not fit into the remaining money and no take_from_id is given. For spending out of an envelope use spend_from_envelope.", obj(map[string]any{
 		"income_id": integer("income id"), "items": map[string]any{"type": "array", "items": itemSchema},
 	}, "income_id", "items")),
-	fn("update_allocation", "Change an item: pass only the fields that change.", obj(map[string]any{
+	fn("update_allocation", "Change an item: pass only the fields that change. Lowering the amount returns the difference to the income's remaining money; raising it needs remaining money or take_from_id.", obj(map[string]any{
 		"id": integer("item id"), "title": str(""), "amount": num("major currency units"), "category": str("category; empty string removes it"),
-		"goal": str("goal (for kind=savings)"), "group": str("group; empty string removes it"), "paid": boolean(""), "note": str(""),
+		"goal": str("goal (for kind=savings)"), "group": str("group; empty string removes it"), "paid": boolean("true = already spent"), "note": str(""),
+		"take_from_id": integer("id of another item of the same income to cover the part that does not fit into the remaining money"),
 	}, "id")),
-	fn("set_paid", "Mark expenses as spent, or put them back into their envelopes.", obj(map[string]any{
+	fn("set_paid", "Mark whole envelopes as spent in full, or put them back. If only part of an envelope was spent, use spend_from_envelope.", obj(map[string]any{
 		"ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "paid": boolean(""),
 	}, "ids", "paid")),
-	fn("delete_allocation", "Delete an item.", obj(map[string]any{"id": integer("")}, "id")),
+	fn("delete_allocation", "Delete an item; its money returns to the income's remaining money.", obj(map[string]any{"id": integer("")}, "id")),
 	fn("create_category", "Create an expense category.", obj(map[string]any{
 		"name": str(""), "icon": str("pixelarticons icon name, e.g. gift, home, car"), "color": str("#rrggbb"),
 	}, "name")),
@@ -89,6 +109,23 @@ var toolDefs = []map[string]any{
 		"target": num("target amount in major currency units"), "due_date": str("due date " + dateHint + " (for short)"), "note": str(""),
 		"initial_balance": num("money already in this pot before tracking started, in major currency units (recorded as an opening deposit)"),
 	}, "name", "kind")),
+	fn("update_goal", "Change a goal: pass only the fields that change.", obj(map[string]any{
+		"goal": str("current goal name"), "new_name": str("new name"), "target": num("target amount in major currency units, 0 = no target"),
+		"due_date": str("due date " + dateHint + "; empty string removes it"), "note": str("note"), "archived": boolean("true = finished, false = active again"),
+	}, "goal")),
+	fn("goal_transaction", "Record money leaving or entering a goal directly, past any income. withdrawal = the user spent or took out money saved in the goal (e.g. bought a gift from the gifts reserve). deposit = money that is not part of any income in the app; to save money from a paycheck use add_allocations with kind=savings.", obj(map[string]any{
+		"goal": str("goal name"), "kind": map[string]any{"type": "string", "enum": []string{models.TxWithdrawal, models.TxDeposit}},
+		"amount": num("amount in major currency units"), "date": str(dateHint + ", default today"), "note": str("what it was for"),
+	}, "goal", "kind", "amount")),
+	fn("transfer_between_goals", "Move saved money from one goal to another.", obj(map[string]any{
+		"from_goal": str("goal name"), "to_goal": str("goal name"), "amount": num("amount in major currency units"), "date": str(dateHint + ", default today"), "note": str("note"),
+	}, "from_goal", "to_goal", "amount")),
+	fn("goal_history", "Deposits, withdrawals and transfers of a goal, newest first, with ids.", obj(map[string]any{
+		"goal": str("goal name"), "limit": integer("default 20, at most 100"),
+	}, "goal")),
+	fn("delete_goal_transaction", "Undo a manual deposit, withdrawal or transfer of a goal (a transfer is removed from both goals). Deposits that came from an income are changed through that income's item.", obj(map[string]any{
+		"id": integer("transaction id from goal_history"),
+	}, "id")),
 	fn("save_template", "Create or replace a template (matched by id or name).", obj(map[string]any{
 		"id": integer("id of the template to replace"), "name": str(""), "items": map[string]any{"type": "array", "items": templateItemSchema},
 	}, "name", "items")),
@@ -102,7 +139,8 @@ var toolDefs = []map[string]any{
 }
 
 var mutating = map[string]bool{
-	"create_income": true, "add_allocations": true, "update_allocation": true, "set_paid": true, "delete_allocation": true,
+	"create_income": true, "spend_from_envelope": true, "add_allocations": true, "update_allocation": true, "set_paid": true, "delete_allocation": true,
+	"move_money": true, "update_income": true, "update_goal": true, "goal_transaction": true, "transfer_between_goals": true, "delete_goal_transaction": true,
 	"create_category": true, "create_goal": true, "save_template": true, "delete_template": true, "apply_template": true,
 }
 
@@ -120,17 +158,115 @@ func cents(major float64) int64 {
 }
 func rub(c int64) float64 { return float64(c) / 100 }
 
-func (t *toolbox) run(ctx context.Context, name, args string) (string, bool) {
-	if strings.TrimSpace(args) == "" {
-		args = "{}"
+type toolResult struct {
+	out     string
+	err     string
+	changed bool
+}
+
+type hintedError struct {
+	error
+	extra map[string]any
+}
+
+func (e *hintedError) Unwrap() error { return e.error }
+
+func failure(reason string, extra map[string]any) toolResult {
+	b, _ := json.Marshal(struct {
+		Error string         `json:"error"`
+		Help  map[string]any `json:"help,omitempty"`
+	}{reason, extra})
+	return toolResult{out: string(b), err: reason}
+}
+
+func isFailure(out string) bool { return strings.HasPrefix(out, `{"error"`) }
+
+func (t *toolbox) run(ctx context.Context, name, args string) toolResult {
+	raw, err := normalizeArgs(name, args)
+	var out any
+	if err == nil {
+		out, err = t.dispatch(ctx, name, raw)
 	}
-	out, err := t.dispatch(ctx, name, json.RawMessage(args))
 	if err != nil {
-		b, _ := json.Marshal(map[string]string{"error": errorText(err)})
-		return string(b), false
+		var h *hintedError
+		switch {
+		case errors.As(err, &h):
+			return failure(errorText(err), h.extra)
+		case errors.Is(err, models.ErrNotFound):
+			return failure(errorText(err), map[string]any{"hint": unknownIDHint})
+		}
+		return failure(errorText(err), nil)
 	}
 	b, _ := json.Marshal(out)
-	return string(b), mutating[name]
+	return toolResult{out: string(b), changed: mutating[name]}
+}
+
+const (
+	unknownIDHint = "There is no such id. Take real ids from get_overview, list_incomes or search_allocations."
+	overflowHint  = "Nothing was saved: the income has too little unallocated money. If the user named an envelope to pay from, call spend_from_envelope with its id and the full amount. If they did not, ask which envelope to use. Do not repeat the same call."
+	moveHint      = "Nothing was saved. Money moves only between items of the same income and never more than the source holds. Tell the user what is available and offer options."
+	incomeHint    = "Nothing was saved. The items of this income take more than the new amount. Ask the user which envelopes to reduce first."
+	templateHint  = "Nothing was saved: the template does not fit into the income's remaining money. If the income already has items, the template may have been applied before: check with list_incomes and ask the user."
+	goalHint      = "Nothing was saved. Tell the user the goal's balance and offer options."
+	envelopeHint  = "Nothing was saved. Tell the user what this envelope holds and offer options; do not pick another envelope without asking."
+)
+
+const maxEnvelopes = 60
+
+func (t *toolbox) envelopes(ctx context.Context, incomeIDs ...int64) ([]any, error) {
+	unpaid := false
+	list, err := t.store.ListAllocations(ctx, db.AllocationFilter{IncomeIDs: incomeIDs, Kind: models.KindExpense, Paid: &unpaid, Limit: maxEnvelopes + 1})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, 0, len(list))
+	for _, a := range list {
+		v := map[string]any{"id": a.ID, "title": a.Title, "amount": rub(a.Amount), "income": fmt.Sprintf("%s (id %d, %s)", a.IncomeTitle, a.IncomeID, a.IncomeDate)}
+		if a.CategoryName != nil {
+			v["category"] = *a.CategoryName
+		}
+		if a.GroupName != "" {
+			v["group"] = a.GroupName
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (t *toolbox) explain(ctx context.Context, err error, hint string, incomeID int64) error {
+	var c *models.ConflictError
+	if !errors.As(err, &c) {
+		return err
+	}
+	extra := map[string]any{"hint": hint}
+	if list, lerr := t.envelopes(ctx, incomeID); lerr == nil {
+		extra["open_envelopes"] = list
+	}
+	return &hintedError{error: err, extra: extra}
+}
+
+func (t *toolbox) spendFromEnvelope(ctx context.Context, envelopeID int64, it itemArg) (any, error) {
+	it.Kind, it.TakeFrom = models.KindExpense, 0
+	in, err := t.allocationInput(ctx, it)
+	if err != nil {
+		return nil, err
+	}
+	envelope, err := t.store.GetAllocation(ctx, envelopeID)
+	if err != nil {
+		return nil, err
+	}
+	spent, err := t.store.SpendFromEnvelope(ctx, envelopeID, in)
+	if err != nil {
+		return nil, t.explain(ctx, err, envelopeHint, envelope.IncomeID)
+	}
+	left := int64(0)
+	if after, err := t.store.GetAllocation(ctx, envelopeID); err == nil {
+		left = after.Amount
+	}
+	return map[string]any{
+		"expense":  allocView(spent),
+		"envelope": map[string]any{"id": envelopeID, "title": envelope.Title, "before": rub(envelope.Amount), "left": rub(left)},
+	}, nil
 }
 
 func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage) (any, error) {
@@ -153,18 +289,23 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 		if err := decode(&a); err != nil {
 			return nil, err
 		}
-		if a.Limit <= 0 || a.Limit > 24 {
-			a.Limit = 3
+		for _, d := range []string{a.From, a.To} {
+			if d != "" && !models.ValidDate(d) {
+				return nil, models.Invalid("даты в формате ГГГГ-ММ-ДД")
+			}
 		}
-		incs, err := s.ListIncomes(ctx, db.IncomeFilter{From: a.From, To: a.To, Limit: a.Limit})
+		a.Limit = clampLimit(a.Limit, 3, 24)
+		incs, err := s.ListIncomes(ctx, db.IncomeFilter{From: a.From, To: a.To, Limit: a.Limit + 1})
 		if err != nil {
 			return nil, err
 		}
+		more := len(incs) > a.Limit
+		incs = incs[:min(len(incs), a.Limit)]
 		out := []any{}
 		for _, in := range incs {
 			out = append(out, incomeView(in, true))
 		}
-		return out, nil
+		return map[string]any{"incomes": out, "has_more": more}, nil
 
 	case "search_allocations":
 		var a struct {
@@ -175,20 +316,53 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 		if err := decode(&a); err != nil {
 			return nil, err
 		}
-		if a.Limit <= 0 || a.Limit > 200 {
-			a.Limit = 50
-		}
-		list, err := s.ListAllocations(ctx, db.AllocationFilter{Search: a.Query, Kind: a.Kind, Paid: a.Paid, Limit: a.Limit})
+		a.Limit = clampLimit(a.Limit, 50, 200)
+		list, err := s.ListAllocations(ctx, db.AllocationFilter{Search: a.Query, Kind: a.Kind, Paid: a.Paid, Limit: a.Limit + 1})
 		if err != nil {
 			return nil, err
 		}
-		out := []any{}
+		more := len(list) > a.Limit
+		list = list[:min(len(list), a.Limit)]
+		out, total := []any{}, int64(0)
 		for _, al := range list {
 			v := allocView(al)
 			v["income"] = fmt.Sprintf("%s (id %d, %s)", al.IncomeTitle, al.IncomeID, al.IncomeDate)
 			out = append(out, v)
+			total += al.Amount
 		}
-		return out, nil
+		return map[string]any{"items": out, "total": rub(total), "has_more": more}, nil
+
+	case "update_income":
+		var a struct {
+			ID                int64
+			Title, Date, Note *string
+			Amount            *float64
+		}
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		cur, err := s.GetIncome(ctx, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		in := models.IncomeInput{Title: or(a.Title, cur.Title), Amount: cur.Amount, Date: or(a.Date, cur.Date), Note: or(a.Note, cur.Note)}
+		if a.Amount != nil {
+			in.Amount = cents(*a.Amount)
+		}
+		if err := in.Validate(); err != nil {
+			return nil, err
+		}
+		inc, err := s.UpdateIncome(ctx, a.ID, in)
+		if err != nil {
+			return nil, t.explain(ctx, err, incomeHint, a.ID)
+		}
+		return incomeView(inc, false), nil
+
+	case "move_money":
+		return t.moveMoney(ctx, decode)
+
+	case "update_goal", "goal_transaction", "transfer_between_goals", "goal_history", "delete_goal_transaction":
+		return t.goalTool(ctx, name, decode)
 
 	case "create_income":
 		var a struct {
@@ -207,6 +381,18 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 			return nil, err
 		}
 		return incomeView(inc, false), nil
+
+	case "spend_from_envelope":
+		var a struct {
+			EnvelopeID int64 `json:"envelope_id"`
+			Paid       *bool `json:"paid"`
+			itemArg
+		}
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		a.itemArg.Paid = a.Paid == nil || *a.Paid
+		return t.spendFromEnvelope(ctx, a.EnvelopeID, a.itemArg)
 
 	case "add_allocations":
 		var a struct {
@@ -229,10 +415,14 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 		}
 		created, err := s.CreateAllocations(ctx, a.IncomeID, items)
 		if err != nil {
-			return nil, err
+			return nil, t.explain(ctx, err, overflowHint, a.IncomeID)
+		}
+		added := make([]any, 0, len(created))
+		for _, al := range created {
+			added = append(added, allocView(al))
 		}
 		inc, _ := s.GetIncome(ctx, a.IncomeID)
-		return map[string]any{"added": len(created), "income_remaining": rub(inc.Remaining)}, nil
+		return map[string]any{"added": added, "income_remaining": rub(inc.Remaining)}, nil
 
 	case "update_allocation":
 		var a struct {
@@ -241,6 +431,7 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 			Note                         *string
 			Amount                       *float64
 			Paid                         *bool
+			TakeFrom                     *int64 `json:"take_from_id"`
 		}
 		if err := decode(&a); err != nil {
 			return nil, err
@@ -251,6 +442,9 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 		}
 		paid := cur.Paid
 		in := models.AllocationInput{Kind: cur.Kind, Title: cur.Title, Amount: cur.Amount, CategoryID: cur.CategoryID, SavingsGoalID: cur.SavingsGoalID, Note: cur.Note, Paid: &paid, GroupName: cur.GroupName}
+		if a.TakeFrom != nil && *a.TakeFrom > 0 {
+			in.TakeFromID = a.TakeFrom
+		}
 		if a.Title != nil {
 			in.Title = *a.Title
 		}
@@ -281,9 +475,13 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 		}
 		al, err := s.UpdateAllocation(ctx, a.ID, in)
 		if err != nil {
-			return nil, err
+			return nil, t.explain(ctx, err, overflowHint, cur.IncomeID)
 		}
-		return allocView(al), nil
+		v := allocView(al)
+		if inc, err := s.GetIncome(ctx, al.IncomeID); err == nil {
+			v["income_remaining"] = rub(inc.Remaining)
+		}
+		return v, nil
 
 	case "set_paid":
 		var a struct {
@@ -301,6 +499,9 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 			} else {
 				done++
 			}
+		}
+		if done == 0 {
+			return nil, models.Invalid("ничего не отмечено: %s", strings.Join(errs, "; "))
 		}
 		return map[string]any{"updated": done, "errors": errs}, nil
 
@@ -414,7 +615,7 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 		}
 		created, err := s.ApplyTemplate(ctx, a.TemplateID, a.IncomeID)
 		if err != nil {
-			return nil, err
+			return nil, t.explain(ctx, err, templateHint, a.IncomeID)
 		}
 		inc, _ := s.GetIncome(ctx, a.IncomeID)
 		return map[string]any{"added": len(created), "income_remaining": rub(inc.Remaining)}, nil
@@ -504,6 +705,9 @@ func (t *toolbox) goalID(ctx context.Context, name string) (*int64, error) {
 	var names []string
 	for _, g := range goals {
 		if strings.EqualFold(g.Name, strings.TrimSpace(name)) {
+			if g.Archived {
+				return nil, models.Invalid("цель «%s» завершена — сначала верните её в активные", g.Name)
+			}
 			id := g.ID
 			return &id, nil
 		}
@@ -560,6 +764,12 @@ func (t *toolbox) overview(ctx context.Context) (any, error) {
 	goals, _ := s.ListGoals(ctx)
 	tpls, _ := s.ListTemplates(ctx)
 	incs, _ := s.ListIncomes(ctx, db.IncomeFilter{Limit: 5})
+	open, err := t.envelopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	more := len(open) > maxEnvelopes
+	open = open[:min(len(open), maxEnvelopes)]
 
 	catNames := []string{}
 	for _, c := range cats {
@@ -596,6 +806,6 @@ func (t *toolbox) overview(ctx context.Context) (any, error) {
 			"received": rub(m.Received), "spent": rub(m.Spent), "planned": rub(m.Planned), "reserved": rub(m.Reserved), "saved": rub(m.Saved), "remaining": rub(m.Remaining),
 		},
 		"savings_balance": rub(sum.SavingsBalance), "reserve_balance": rub(sum.ReserveBalance),
-		"categories": catNames, "goals": gv, "templates": tv, "recent_incomes": iv,
+		"open_envelopes": open, "open_envelopes_has_more": more, "categories": catNames, "goals": gv, "templates": tv, "recent_incomes": iv,
 	}, nil
 }
