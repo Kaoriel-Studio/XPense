@@ -188,9 +188,11 @@ export function TransactionModal({ goal, defaultKind = 'deposit', tx, onClose }:
 }
 
 export function TransferModal({ goal, onClose }: { goal: SavingsGoal; onClose: () => void }) {
-  const { goals, mutate } = useData()
+  const { goals, incomes, mutate } = useData()
   const targets = goals.filter((g) => !g.archived && g.id !== goal.id)
-  const [to, setTo] = useState((targets.find((g) => g.kind === 'long') ?? targets[0])?.id ?? 0)
+  const envelopes = incomes.flatMap((i) => i.allocations.filter((a) => a.kind === 'expense' && !a.paid))
+  const firstGoal = targets.find((g) => g.kind === 'long') ?? targets[0]
+  const [to, setTo] = useState(firstGoal ? `goal:${firstGoal.id}` : envelopes[0] ? `envelope:${envelopes[0].id}` : incomes[0] ? `income:${incomes[0].id}` : '')
   const [amount, setAmount] = useState(centsToInput(goal.balance))
   const [date, setDate] = useState(todayISO())
   const [note, setNote] = useState('')
@@ -203,7 +205,13 @@ export function TransferModal({ goal, onClose }: { goal: SavingsGoal; onClose: (
     if (!cents || cents <= 0) return setError('Введите сумму больше нуля')
     if (cents > goal.balance) return setError(`Можно перевести не больше ${money(goal.balance)}`)
     setBusy(true)
-    const ok = await mutate(() => api.transferSavings(goal.id, { to_goal_id: to, amount: cents, date, note }), 'Деньги переведены')
+    const [type, rawId] = to.split(':')
+    const id = Number(rawId)
+    const body = { amount: cents, date, note }
+    const ok = await mutate(() => {
+      if (type === 'goal') return api.transferSavings(goal.id, { to_goal_id: id, ...body })
+      return api.goalToIncome(goal.id, type === 'envelope' ? { envelope_id: id, ...body } : { income_id: id, ...body })
+    }, 'Деньги переведены')
     setBusy(false)
     if (ok) onClose()
   }
@@ -227,15 +235,37 @@ export function TransferModal({ goal, onClose }: { goal: SavingsGoal; onClose: (
     >
       <form id="transfer-form" onSubmit={submit} className="flex flex-col gap-4">
         <FormError message={error} />
-        <p className="text-xs text-faint">Деньги переедут в другую цель и не посчитаются потраченными.</p>
+        <p className="text-xs text-faint">Деньги переедут в другую цель, конверт или остаток дохода и не посчитаются потраченными. Сумма дохода не изменится.</p>
         <Field label="Куда">
           {(id) => (
-            <select id={id} className="pixel-input" value={to} onChange={(e) => setTo(Number(e.target.value))}>
-              {targets.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} — {g.kind === 'short' ? 'резерв' : 'накопления'}, {money(g.balance)}
-                </option>
-              ))}
+            <select id={id} className="pixel-input" value={to} onChange={(e) => setTo(e.target.value)}>
+              {targets.length > 0 && (
+                <optgroup label="Цели">
+                  {targets.map((g) => (
+                    <option key={g.id} value={`goal:${g.id}`}>
+                      {g.name} — {g.kind === 'short' ? 'резерв' : 'накопления'}, {money(g.balance)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {envelopes.length > 0 && (
+                <optgroup label="Конверты">
+                  {envelopes.map((a) => (
+                    <option key={a.id} value={`envelope:${a.id}`}>
+                      {a.title} — {money(a.amount)}, {a.income_title}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {incomes.length > 0 && (
+                <optgroup label="Остаток дохода">
+                  {incomes.map((i) => (
+                    <option key={i.id} value={`income:${i.id}`}>
+                      {i.title} — {formatDate(i.date)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           )}
         </Field>
@@ -267,7 +297,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
       <ul className="flex flex-col divide-y-2 divide-edge">
         {txs.map((t) => {
           const g = goalOf(t)
-          const what = t.transfer ? 'Перевод' : t.kind === 'deposit' ? 'Пополнение' : g?.kind === 'short' ? 'Трата' : 'Снятие'
+          const what = t.transfer || (t.income_id && !t.allocation_id) ? 'Перевод' : t.kind === 'deposit' ? 'Пополнение' : g?.kind === 'short' ? 'Трата' : 'Снятие'
           return (
             <li key={t.id} className="flex items-center gap-3 py-2">
               <Icon name={t.kind === 'deposit' ? 'arrow-down' : 'arrow-up'} size={18} className={t.kind === 'deposit' ? 'text-remain' : 'text-spent'} />
@@ -287,7 +317,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
                         navigate('income', { open: t.income_id! })
                       }}
                     >
-                      из «{t.income_title}»
+                      {t.kind === 'deposit' ? 'из' : 'в'} «{t.income_title}»
                     </button>
                   ) : (
                     <span>вручную</span>
@@ -304,7 +334,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
                 </span>
               ) : (
                 <span className="flex w-[4.5rem] justify-end">
-                  {!t.transfer && <IconButton icon="pencil" label="Изменить операцию" onClick={() => setEditing(t)} />}
+                  {!t.transfer && !t.income_id && <IconButton icon="pencil" label="Изменить операцию" onClick={() => setEditing(t)} />}
                   <IconButton icon="trash" label="Удалить операцию" onClick={() => setConfirm(t)} />
                 </span>
               )}
@@ -316,7 +346,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
       <ConfirmModal
         open={!!confirm}
         title="Удалить операцию?"
-        message={confirm && `Удалить ${confirm.transfer ? 'перевод (в обеих целях)' : confirm.kind === 'deposit' ? 'пополнение' : 'снятие'} на ${money(confirm.amount)} из «${confirm.goal_name}»${confirm.note ? ` («${confirm.note}»)` : ''}?`}
+        message={confirm && `Удалить ${confirm.transfer ? 'перевод (в обеих целях)' : confirm.income_id ? 'перевод в бюджет' : confirm.kind === 'deposit' ? 'пополнение' : 'снятие'} на ${money(confirm.amount)} из «${confirm.goal_name}»${confirm.note ? ` («${confirm.note}»)` : ''}?`}
         onClose={() => setConfirm(null)}
         onConfirm={async () => {
           const c = confirm!

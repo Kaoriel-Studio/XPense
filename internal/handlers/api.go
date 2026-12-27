@@ -534,6 +534,29 @@ func (a *API) transferSavings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *API) goalToIncome(w http.ResponseWriter, r *http.Request) {
+	id, err := idParam(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var in models.GoalToIncomeInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := in.Validate(); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out, err := a.store(r).GoalToIncome(r.Context(), id, in)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
 func (a *API) deleteTransaction(w http.ResponseWriter, r *http.Request) {
 	id, err := idParam(r)
 	if err != nil {

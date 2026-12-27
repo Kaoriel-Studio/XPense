@@ -10,7 +10,7 @@ import (
 )
 
 const incomeSelect = `
-SELECT i.id, i.title, i.amount, i.date, i.note, i.created_at,
+SELECT i.id, i.title, i.amount, i.topup, i.date, i.note, i.created_at,
        COALESCE(SUM(CASE WHEN a.kind = 'expense' AND a.paid = 1 THEN a.amount END), 0) AS spent,
        COALESCE(SUM(CASE WHEN a.kind = 'expense' AND a.paid = 0 THEN a.amount END), 0) AS planned,
        COALESCE(SUM(CASE WHEN a.kind = 'savings' AND COALESCE(g.kind, 'long') = 'long' THEN a.amount END), 0) AS saved,
@@ -21,8 +21,8 @@ LEFT JOIN savings_goals g ON g.id = a.savings_goal_id`
 
 func scanIncome(sc interface{ Scan(...any) error }) (models.Income, error) {
 	var in models.Income
-	err := sc.Scan(&in.ID, &in.Title, &in.Amount, &in.Date, &in.Note, &in.CreatedAt, &in.Spent, &in.Planned, &in.Saved, &in.Reserved)
-	in.Remaining = in.Amount - in.Spent - in.Planned - in.Saved - in.Reserved
+	err := sc.Scan(&in.ID, &in.Title, &in.Amount, &in.TopUp, &in.Date, &in.Note, &in.CreatedAt, &in.Spent, &in.Planned, &in.Saved, &in.Reserved)
+	in.Remaining = in.Amount + in.TopUp - in.Spent - in.Planned - in.Saved - in.Reserved
 	in.Allocations = []models.Allocation{}
 	return in, err
 }
@@ -110,9 +110,9 @@ func (s *Store) CreateIncome(ctx context.Context, in models.IncomeInput) (models
 	return s.GetIncome(ctx, id)
 }
 
-func incomeState(ctx context.Context, q querier, id int64) (amount int64, date string, allocated int64, err error) {
-	err = q.QueryRowContext(ctx, `SELECT i.amount, i.date, COALESCE((SELECT SUM(amount) FROM allocations WHERE income_id = i.id), 0)
-		FROM incomes i WHERE i.id = ?`, id).Scan(&amount, &date, &allocated)
+func incomeState(ctx context.Context, q querier, id int64) (capacity int64, date string, allocated int64, err error) {
+	err = q.QueryRowContext(ctx, `SELECT i.amount + i.topup, i.date, COALESCE((SELECT SUM(amount) FROM allocations WHERE income_id = i.id), 0)
+		FROM incomes i WHERE i.id = ?`, id).Scan(&capacity, &date, &allocated)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = models.ErrNotFound
 	}
@@ -125,6 +125,11 @@ func (s *Store) UpdateIncome(ctx context.Context, id int64, in models.IncomeInpu
 		if err != nil {
 			return err
 		}
+		var topUp int64
+		if err := tx.QueryRowContext(ctx, `SELECT topup FROM incomes WHERE id = ?`, id).Scan(&topUp); err != nil {
+			return err
+		}
+		allocated -= topUp
 		if in.Amount < allocated {
 			return models.Conflict("сумма (%s) меньше уже распределённой из этого дохода (%s)", money(in.Amount), money(allocated))
 		}
@@ -149,16 +154,16 @@ func (s *Store) DeleteIncome(ctx context.Context, id int64) error {
 		}
 		type pending struct{ goal, amount int64 }
 		var checks []pending
-		err := eachRow(ctx, tx, `SELECT t.goal_id, SUM(t.amount) FROM savings_transactions t
-			JOIN allocations a ON a.id = t.allocation_id
-			WHERE a.income_id = ? GROUP BY t.goal_id`, func(rows *sql.Rows) error {
+		err := eachRow(ctx, tx, `SELECT t.goal_id, SUM(CASE WHEN t.kind = 'deposit' THEN t.amount ELSE -t.amount END) FROM savings_transactions t
+			LEFT JOIN allocations a ON a.id = t.allocation_id
+			WHERE a.income_id = ? OR t.income_id = ? GROUP BY t.goal_id`, func(rows *sql.Rows) error {
 			var p pending
 			if err := rows.Scan(&p.goal, &p.amount); err != nil {
 				return err
 			}
 			checks = append(checks, p)
 			return nil
-		}, id)
+		}, id, id)
 		if err != nil {
 			return err
 		}

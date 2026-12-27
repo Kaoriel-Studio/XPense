@@ -17,7 +17,7 @@ type Dialog =
   | { type: 'transfer'; goal: SavingsGoal }
 
 export function SavingsView({ params }: { params: URLSearchParams }) {
-  const { goals, summary, version, mutate } = useData()
+  const { goals, incomes, summary, version, mutate } = useData()
   const [dialog, setDialog] = useState<Dialog | null>(params.has('new') ? { type: 'new', kind: 'long' } : null)
   const [recent, setRecent] = useState<SavingsTransaction[]>([])
   const [showArchived, setShowArchived] = useState(false)
@@ -52,7 +52,7 @@ export function SavingsView({ params }: { params: URLSearchParams }) {
       onEdit={() => setDialog({ type: 'edit', goal: g })}
       onDelete={() => setDialog({ type: 'delete', goal: g })}
       onTx={(kind) => setDialog({ type: 'tx', goal: g, kind })}
-      onTransfer={goals.some((o) => !o.archived && o.id !== g.id) ? () => setDialog({ type: 'transfer', goal: g }) : undefined}
+      onTransfer={incomes.length > 0 || goals.some((o) => !o.archived && o.id !== g.id) ? () => setDialog({ type: 'transfer', goal: g }) : undefined}
       onArchive={(a) => setArchived(g, a)}
     />
   )

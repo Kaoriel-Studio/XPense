@@ -101,6 +101,7 @@ export function AnalyticsView({ params }: { params: URLSearchParams }) {
 
   const data = mode === 'income' && !activeIncome ? null : fetched
   const b = data?.breakdown
+  const available = b ? b.received + b.topup : 0
   const breakdown = b
     ? [
         { name: 'Потрачено', value: b.spent, color: COLORS.spent },
@@ -202,7 +203,7 @@ export function AnalyticsView({ params }: { params: URLSearchParams }) {
                       <Tooltip
                         content={({ active, payload }) =>
                           active && payload?.[0] ? (
-                            <TipBox rows={[{ label: String(payload[0].name), value: `${money(Number(payload[0].value))} · ${pct(Number(payload[0].value), b.received).toFixed(1)}%`, color: (payload[0].payload as { color: string }).color }]} />
+                            <TipBox rows={[{ label: String(payload[0].name), value: `${money(Number(payload[0].value))} · ${pct(Number(payload[0].value), available).toFixed(1)}%`, color: (payload[0].payload as { color: string }).color }]} />
                           ) : null
                         }
                       />
@@ -219,11 +220,11 @@ export function AnalyticsView({ params }: { params: URLSearchParams }) {
               <div className="flex flex-col gap-3">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <StatTile label="Получено" value={b?.received ?? 0} tone="gold" icon="coins" />
-                  <StatTile label="Потрачено" value={b?.spent ?? 0} tone="spent" icon="receipt" hint={pctOf(b?.spent, b?.received)} />
-                  <StatTile label="В конвертах" value={b?.planned ?? 0} tone="planned" icon="wallet" hint={pctOf(b?.planned, b?.received)} />
-                  <StatTile label="Резерв на траты" value={b?.reserved ?? 0} tone="reserve" icon="hourglass" hint={pctOf(b?.reserved, b?.received)} />
-                  <StatTile label="Накоплено" value={b?.saved ?? 0} tone="saved" icon="archive" hint={pctOf(b?.saved, b?.received)} />
-                  <StatTile label="Не распределено" value={b?.remaining ?? 0} tone="remain" icon="coins" hint={pctOf(b?.remaining, b?.received)} />
+                  <StatTile label="Потрачено" value={b?.spent ?? 0} tone="spent" icon="receipt" hint={pctOf(b?.spent, available)} />
+                  <StatTile label="В конвертах" value={b?.planned ?? 0} tone="planned" icon="wallet" hint={pctOf(b?.planned, available)} />
+                  <StatTile label="Резерв на траты" value={b?.reserved ?? 0} tone="reserve" icon="hourglass" hint={pctOf(b?.reserved, available)} />
+                  <StatTile label="Накоплено" value={b?.saved ?? 0} tone="saved" icon="archive" hint={pctOf(b?.saved, available)} />
+                  <StatTile label="Не распределено" value={b?.remaining ?? 0} tone="remain" icon="coins" hint={pctOf(b?.remaining, available)} />
                 </div>
                 {data.mode === 'range' && (data.deposits > 0 || data.withdrawals > 0) && (
                   <p className="text-xs text-muted">

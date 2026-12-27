@@ -96,6 +96,62 @@ func explainGoal(err error, g models.SavingsGoal) error {
 	return &hintedError{error: err, extra: map[string]any{"hint": goalHint, "goal": goalView(g)}}
 }
 
+func (t *toolbox) goalToEnvelope(ctx context.Context, g models.SavingsGoal, in models.GoalToIncomeInput) (any, error) {
+	if in.EnvelopeID == 0 && in.IncomeID == 0 {
+		latest, err := t.store.ListIncomes(ctx, db.IncomeFilter{Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		if len(latest) == 0 {
+			return nil, models.Invalid("доходов ещё нет — переводить деньги некуда")
+		}
+		in.IncomeID = latest[0].ID
+	}
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+	moved, err := t.store.GoalToIncome(ctx, g.ID, in)
+	if err != nil {
+		return nil, explainGoal(err, g)
+	}
+	goal, err := t.goalAfter(ctx, g.ID)
+	if err != nil {
+		return nil, err
+	}
+	inc, err := t.store.GetIncome(ctx, moved.IncomeID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"goal": goal, "income": incomeView(inc, false)}
+	if moved.EnvelopeID > 0 {
+		env, err := t.store.GetAllocation(ctx, moved.EnvelopeID)
+		if err != nil {
+			return nil, err
+		}
+		out["envelope"] = allocView(env)
+	}
+	return out, nil
+}
+
+func (t *toolbox) expenseToGoal(ctx context.Context, g models.SavingsGoal, fromID, amount int64) (any, error) {
+	from, err := t.store.GetAllocation(ctx, fromID)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.store.ExpenseToGoal(ctx, fromID, g.ID, amount); err != nil {
+		return nil, t.explain(ctx, err, moveHint, from.IncomeID)
+	}
+	left := int64(0)
+	if after, err := t.store.GetAllocation(ctx, fromID); err == nil {
+		left = after.Amount
+	}
+	goal, err := t.goalAfter(ctx, g.ID)
+	return map[string]any{
+		"from": map[string]any{"id": from.ID, "title": from.Title, "before": rub(from.Amount), "left": rub(left)},
+		"goal": goal,
+	}, err
+}
+
 func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) error) (any, error) {
 	var a struct {
 		ID       int64    `json:"id"`
@@ -108,9 +164,13 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 		Note     *string  `json:"note"`
 		Archived *bool    `json:"archived"`
 		Kind     string   `json:"kind"`
-		Amount   float64  `json:"amount"`
+		Amount   *float64 `json:"amount"`
 		Date     string   `json:"date"`
 		Limit    int      `json:"limit"`
+		FromID   int64    `json:"from_id"`
+		Envelope int64    `json:"envelope_id"`
+		New      string   `json:"new_envelope"`
+		IncomeID int64    `json:"income_id"`
 	}
 	if err := decode(&a); err != nil {
 		return nil, err
@@ -129,7 +189,18 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 	if err != nil {
 		return nil, err
 	}
+	amount := cents(or(a.Amount, 0))
 	switch name {
+	case "goal_to_envelope":
+		in := models.GoalToIncomeInput{EnvelopeID: a.Envelope, NewEnvelope: a.New, IncomeID: a.IncomeID, Amount: amount, Date: a.Date, Note: or(a.Note, "")}
+		return t.goalToEnvelope(ctx, g, in)
+
+	case "expense_to_goal":
+		if a.Amount != nil && amount <= 0 {
+			return nil, models.Invalid("сумма должна быть больше нуля")
+		}
+		return t.expenseToGoal(ctx, g, a.FromID, amount)
+
 	case "update_goal":
 		in := models.SavingsGoalInput{
 			Name: or(a.NewName, g.Name), Icon: g.Icon, Color: g.Color, Target: g.Target, Note: or(a.Note, g.Note),
@@ -148,7 +219,7 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 		return goalView(updated), nil
 
 	case "goal_transaction":
-		in := models.SavingsTransactionInput{Kind: a.Kind, Amount: cents(a.Amount), Date: a.Date, Note: or(a.Note, "")}
+		in := models.SavingsTransactionInput{Kind: a.Kind, Amount: amount, Date: a.Date, Note: or(a.Note, "")}
 		if err := in.Validate(); err != nil {
 			return nil, err
 		}
@@ -164,7 +235,7 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 		if err != nil {
 			return nil, err
 		}
-		in := models.SavingsTransferInput{ToGoalID: to.ID, Amount: cents(a.Amount), Date: a.Date, Note: or(a.Note, "")}
+		in := models.SavingsTransferInput{ToGoalID: to.ID, Amount: amount, Date: a.Date, Note: or(a.Note, "")}
 		if err := in.Validate(); err != nil {
 			return nil, err
 		}
@@ -189,7 +260,11 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 	for _, tx := range list[:min(len(list), limit)] {
 		v := map[string]any{"id": tx.ID, "kind": tx.Kind, "amount": rub(tx.Amount), "date": tx.Date, "note": tx.Note, "transfer": tx.Transfer}
 		if tx.IncomeTitle != nil {
-			v["from_income"] = *tx.IncomeTitle
+			key := "from_income"
+			if tx.Kind == models.TxWithdrawal {
+				key = "to_income"
+			}
+			v[key] = *tx.IncomeTitle
 		}
 		out = append(out, v)
 	}

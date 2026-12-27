@@ -118,6 +118,7 @@ type Income struct {
 	ID          int64        `json:"id"`
 	Title       string       `json:"title"`
 	Amount      int64        `json:"amount"`
+	TopUp       int64        `json:"topup"`
 	Date        string       `json:"date"`
 	Note        string       `json:"note"`
 	Spent       int64        `json:"spent"`
@@ -306,6 +307,37 @@ func (in *SavingsTransferInput) Validate() error {
 	return err
 }
 
+type GoalToIncomeInput struct {
+	EnvelopeID  int64  `json:"envelope_id"`
+	NewEnvelope string `json:"new_envelope"`
+	IncomeID    int64  `json:"income_id"`
+	Amount      int64  `json:"amount"`
+	Date        string `json:"date"`
+	Note        string `json:"note"`
+}
+
+type GoalToIncomeResult struct {
+	IncomeID   int64 `json:"income_id"`
+	EnvelopeID int64 `json:"envelope_id"`
+}
+
+func (in *GoalToIncomeInput) Validate() error {
+	if in.EnvelopeID <= 0 && in.IncomeID <= 0 {
+		return Invalid("выберите конверт или доход для перевода")
+	}
+	var err error
+	if in.NewEnvelope, err = optionalText("название", in.NewEnvelope, 100); err != nil {
+		return err
+	}
+	if in.EnvelopeID > 0 && in.NewEnvelope != "" {
+		return Invalid("укажите либо существующий конверт, либо новый")
+	}
+	op := SavingsTransactionInput{Kind: TxWithdrawal, Amount: in.Amount, Date: in.Date, Note: in.Note}
+	err = op.Validate()
+	in.Note = op.Note
+	return err
+}
+
 type SavingsTransactionInput struct {
 	Kind   string `json:"kind"`
 	Amount int64  `json:"amount"`
@@ -419,6 +451,7 @@ type Profile struct {
 
 type Totals struct {
 	Received  int64 `json:"received"`
+	TopUp     int64 `json:"topup"`
 	Spent     int64 `json:"spent"`
 	Planned   int64 `json:"planned"`
 	Saved     int64 `json:"saved"`

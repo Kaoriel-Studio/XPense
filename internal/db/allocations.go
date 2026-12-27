@@ -214,7 +214,7 @@ func (s *Store) CreateAllocations(ctx context.Context, incomeID int64, items []m
 		}
 		shares, over := planSources(items, amount-allocated)
 		if over > 0 {
-			return models.Conflict("это на %s больше остатка дохода (%s)", money(over), money(amount-allocated))
+			return models.Conflict("не хватает %s: свободный остаток дохода — %s", money(over), money(amount-allocated))
 		}
 		for _, sh := range shares {
 			if err := takeFrom(ctx, tx, incomeID, sh.id, sh.need, 0); err != nil {
@@ -365,7 +365,8 @@ func (s *Store) UpdateAllocation(ctx context.Context, id int64, in models.Alloca
 			allocated -= short
 		}
 		if next := allocated - old.amount + in.Amount; next > amount {
-			return models.Conflict("это на %s больше остатка дохода (%s)", money(next-amount), money(amount-allocated+old.amount))
+			return models.Conflict("не хватает %s: чтобы увеличить статью с %s до %s, нужно ещё %s, а свободный остаток дохода — %s",
+				money(next-amount), money(old.amount), money(in.Amount), money(in.Amount-old.amount), money(amount-allocated))
 		}
 
 		oldHasDeposit := old.kind == models.KindSavings && old.goalID.Valid

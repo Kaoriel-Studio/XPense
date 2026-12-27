@@ -113,13 +113,24 @@ var toolDefs = []map[string]any{
 		"goal": str("current goal name"), "new_name": str("new name"), "target": num("target amount in major currency units, 0 = no target"),
 		"due_date": str("due date " + dateHint + "; empty string removes it"), "note": str("note"), "archived": boolean("true = finished, false = active again"),
 	}, "goal")),
-	fn("goal_transaction", "Record money leaving or entering a goal directly, past any income. withdrawal = the user spent or took out money saved in the goal (e.g. bought a gift from the gifts reserve). deposit = money that is not part of any income in the app; to save money from a paycheck use add_allocations with kind=savings.", obj(map[string]any{
+	fn("goal_transaction", "Record money leaving or entering a goal directly, past any income. withdrawal = the user spent or took out money saved in the goal (e.g. bought a gift from the gifts reserve); to put it into an envelope use goal_to_envelope. deposit = money that is not part of any income in the app; to save money from a paycheck use add_allocations with kind=savings.", obj(map[string]any{
 		"goal": str("goal name"), "kind": map[string]any{"type": "string", "enum": []string{models.TxWithdrawal, models.TxDeposit}},
 		"amount": num("amount in major currency units"), "date": str(dateHint + ", default today"), "note": str("what it was for"),
 	}, "goal", "kind", "amount")),
 	fn("transfer_between_goals", "Move saved money from one goal to another.", obj(map[string]any{
 		"from_goal": str("goal name"), "to_goal": str("goal name"), "amount": num("amount in major currency units"), "date": str(dateHint + ", default today"), "note": str("note"),
 	}, "from_goal", "to_goal", "amount")),
+	fn("goal_to_envelope", "Move saved money from a goal into the budget in one atomic step: into an existing envelope, a new envelope, or the income's remaining money when neither is given. The income amount and the received total do not change. Works when the income is fully allocated.", obj(map[string]any{
+		"goal": str("goal name"), "amount": num("amount in major currency units"),
+		"envelope_id":  integer("id of the open envelope that receives the money"),
+		"new_envelope": str("title of a new envelope to create for the money, instead of envelope_id"),
+		"income_id":    integer("income to put the money into when envelope_id is not given (default: the latest income)"),
+		"date":         str(dateHint + ", default today"), "note": str("note"),
+	}, "goal", "amount")),
+	fn("expense_to_goal", "Move money from an envelope into a goal, or refund a paid expense into a goal, in one atomic step. The source is chosen automatically: money that came to this income from the same goal is returned first, the rest is saved from the income. Do not change the income or its savings items yourself.", obj(map[string]any{
+		"from_id": integer("id of the envelope or paid expense that gives the money; it disappears when emptied"),
+		"goal":    str("goal name"), "amount": num("amount in major currency units; omit to move everything"),
+	}, "from_id", "goal")),
 	fn("goal_history", "Deposits, withdrawals and transfers of a goal, newest first, with ids.", obj(map[string]any{
 		"goal": str("goal name"), "limit": integer("default 20, at most 100"),
 	}, "goal")),
@@ -141,6 +152,7 @@ var toolDefs = []map[string]any{
 var mutating = map[string]bool{
 	"create_income": true, "spend_from_envelope": true, "add_allocations": true, "update_allocation": true, "set_paid": true, "delete_allocation": true,
 	"move_money": true, "update_income": true, "update_goal": true, "goal_transaction": true, "transfer_between_goals": true, "delete_goal_transaction": true,
+	"goal_to_envelope": true, "expense_to_goal": true,
 	"create_category": true, "create_goal": true, "save_template": true, "delete_template": true, "apply_template": true,
 }
 
@@ -203,7 +215,7 @@ func (t *toolbox) run(ctx context.Context, name, args string) toolResult {
 
 const (
 	unknownIDHint = "There is no such id. Take real ids from get_overview, list_incomes or search_allocations."
-	overflowHint  = "Nothing was saved: the income has too little unallocated money. If the user named an envelope to pay from, call spend_from_envelope with its id and the full amount. If they did not, ask which envelope to use. Do not repeat the same call."
+	overflowHint  = "Nothing was saved: the income has too little unallocated money. If the user named an envelope to pay from, call spend_from_envelope with its id and the full amount. If the money should come from a goal, call goal_to_envelope. If they did not name a source, ask which envelope to use. Do not repeat the same call."
 	moveHint      = "Nothing was saved. Money moves only between items of the same income and never more than the source holds. Tell the user what is available and offer options."
 	incomeHint    = "Nothing was saved. The items of this income take more than the new amount. Ask the user which envelopes to reduce first."
 	templateHint  = "Nothing was saved: the template does not fit into the income's remaining money. If the income already has items, the template may have been applied before: check with list_incomes and ask the user."
@@ -361,7 +373,7 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 	case "move_money":
 		return t.moveMoney(ctx, decode)
 
-	case "update_goal", "goal_transaction", "transfer_between_goals", "goal_history", "delete_goal_transaction":
+	case "update_goal", "goal_transaction", "transfer_between_goals", "goal_history", "delete_goal_transaction", "goal_to_envelope", "expense_to_goal":
 		return t.goalTool(ctx, name, decode)
 
 	case "create_income":
@@ -638,7 +650,7 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 			cats = append(cats, map[string]any{"category": c.Name, "amount": rub(c.Amount)})
 		}
 		return map[string]any{
-			"received": rub(b.Received), "spent": rub(b.Spent), "planned": rub(b.Planned), "reserved": rub(b.Reserved),
+			"received": rub(b.Received), "added_from_goals": rub(b.TopUp), "spent": rub(b.Spent), "planned": rub(b.Planned), "reserved": rub(b.Reserved),
 			"saved": rub(b.Saved), "remaining": rub(b.Remaining), "by_category": cats,
 		}, nil
 	}
@@ -743,6 +755,9 @@ func incomeView(in models.Income, withItems bool) map[string]any {
 		"id": in.ID, "title": in.Title, "date": in.Date, "amount": rub(in.Amount),
 		"spent": rub(in.Spent), "planned": rub(in.Planned), "reserved": rub(in.Reserved), "saved": rub(in.Saved), "remaining": rub(in.Remaining),
 	}
+	if in.TopUp > 0 {
+		v["added_from_goals"] = rub(in.TopUp)
+	}
 	if withItems {
 		items := make([]any, 0, len(in.Allocations))
 		for _, a := range in.Allocations {
@@ -803,7 +818,7 @@ func (t *toolbox) overview(ctx context.Context) (any, error) {
 		"today":    t.now().Format("2006-01-02"),
 		"currency": settings["currency"],
 		"this_month": map[string]any{
-			"received": rub(m.Received), "spent": rub(m.Spent), "planned": rub(m.Planned), "reserved": rub(m.Reserved), "saved": rub(m.Saved), "remaining": rub(m.Remaining),
+			"received": rub(m.Received), "added_from_goals": rub(m.TopUp), "spent": rub(m.Spent), "planned": rub(m.Planned), "reserved": rub(m.Reserved), "saved": rub(m.Saved), "remaining": rub(m.Remaining),
 		},
 		"savings_balance": rub(sum.SavingsBalance), "reserve_balance": rub(sum.ReserveBalance),
 		"open_envelopes": open, "open_envelopes_has_more": more, "categories": catNames, "goals": gv, "templates": tv, "recent_incomes": iv,

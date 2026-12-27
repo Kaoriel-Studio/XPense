@@ -18,6 +18,7 @@ const (
 var additive = map[string]bool{
 	"create_income": true, "spend_from_envelope": true, "add_allocations": true, "move_money": true, "apply_template": true,
 	"create_goal": true, "goal_transaction": true, "transfer_between_goals": true,
+	"goal_to_envelope": true, "expense_to_goal": true,
 }
 
 type guard struct {

@@ -33,6 +33,7 @@ export interface Income {
   id: number
   title: string
   amount: number
+  topup: number
   date: string
   note: string
   spent: number
@@ -98,6 +99,7 @@ export interface Template {
 
 export interface Totals {
   received: number
+  topup: number
   spent: number
   planned: number
   saved: number

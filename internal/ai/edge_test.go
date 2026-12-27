@@ -229,3 +229,30 @@ func TestInterruptedCallsStopAtFinishedTurn(t *testing.T) {
 		t.Errorf("lost the saved call: %v", got)
 	}
 }
+
+func TestGoalMoneyGoesToEnvelopeAndBack(t *testing.T) {
+	ctx := context.Background()
+	tb := newToolbox(t)
+	incomeID, env := fullIncome(t, tb.store)
+	must(t, tb.run(ctx, "create_goal", `{"name":"Копилка Альфа","kind":"long","initial_balance":80685.32}`))
+	before, _ := tb.store.GetAllocation(ctx, env)
+	out := must(t, tb.run(ctx, "goal_to_envelope", fmt.Sprintf(`{"goal":"копилка альфа","envelope_id":%d,"amount":1413.32}`, env)))
+	if out["goal"].(map[string]any)["balance"] != 79272.0 || out["envelope"].(map[string]any)["amount"] != rub(before.Amount+141332) {
+		t.Fatalf("result = %v", out)
+	}
+	if out["income"].(map[string]any)["added_from_goals"] != 1413.32 {
+		t.Fatalf("income = %v", out["income"])
+	}
+	must(t, tb.run(ctx, "expense_to_goal", fmt.Sprintf(`{"from_id":%d,"goal":"Копилка Альфа","amount":1413.32}`, env)))
+	inc, _ := tb.store.GetIncome(ctx, incomeID)
+	if after, _ := tb.store.GetAllocation(ctx, env); after.Amount != before.Amount || inc.TopUp != 0 || inc.Saved != 0 {
+		t.Fatalf("not undone: %+v", inc)
+	}
+	must(t, tb.run(ctx, "goal_to_envelope", `{"goal":"Копилка Альфа","amount":10}`))
+	if inc, _ := tb.store.GetIncome(ctx, incomeID); inc.Remaining != 1000 {
+		t.Fatalf("remaining %d", inc.Remaining)
+	}
+	if r := tb.run(ctx, "goal_to_envelope", `{"goal":"Копилка Альфа","amount":1000000}`); !strings.Contains(r.out, `"balance"`) {
+		t.Errorf("balance not explained: %s", r.out)
+	}
+}

@@ -141,6 +141,8 @@ export const api = {
   createTransaction: (goalId: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
     request<SavingsTransaction>('POST', `/savings/goals/${goalId}/transactions`, t),
   transferSavings: (goalId: number, t: { to_goal_id: number; amount: number; date: string; note: string }) => request<void>('POST', `/savings/goals/${goalId}/transfer`, t),
+  goalToIncome: (goalId: number, t: { envelope_id?: number; income_id?: number; amount: number; date: string; note: string }) =>
+    request<{ income_id: number; envelope_id: number }>('POST', `/savings/goals/${goalId}/to-income`, t),
   updateTransaction: (id: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
     request<SavingsTransaction>('PUT', `/savings/transactions/${id}`, t),
   deleteTransaction: (id: number) => request<void>('DELETE', `/savings/transactions/${id}`),

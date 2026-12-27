@@ -35,6 +35,8 @@ const TOOL_LABEL: Record<string, string> = {
   update_goal: 'Изменил цель',
   goal_transaction: 'Записал операцию по цели',
   transfer_between_goals: 'Перевёл между целями',
+  goal_to_envelope: 'Перевёл из цели в бюджет',
+  expense_to_goal: 'Перевёл в цель',
   delete_goal_transaction: 'Отменил операцию по цели',
   save_template: 'Сохранил шаблон',
   delete_template: 'Удалил шаблон',

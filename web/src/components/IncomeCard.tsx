@@ -78,7 +78,7 @@ export function IncomeCard({ income, defaultOpen = false }: { income: Income; de
             </div>
           </div>
           <div className="mt-3">
-            <SegmentBar segments={segs} total={income.amount} />
+            <SegmentBar segments={segs} total={income.amount + income.topup} />
           </div>
         </div>
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={20} className="mt-3 text-muted" />
@@ -95,8 +95,13 @@ export function IncomeCard({ income, defaultOpen = false }: { income: Income; de
             <Metric label="Не распределено" value={income.remaining} className="text-remain" />
           </div>
           <div className="mt-3">
-            <Legend items={segs} total={income.amount} />
+            <Legend items={segs} total={income.amount + income.topup} />
           </div>
+          {income.topup > 0 && (
+            <p className="mt-2 text-xs text-muted">
+              Добавлено из целей: <span className="money text-saved">{money(income.topup)}</span>
+            </p>
+          )}
           {income.note && <p className="mt-3 text-xs text-muted">«{income.note}»</p>}
 
           <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">

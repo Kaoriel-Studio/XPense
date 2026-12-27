@@ -233,6 +233,11 @@ CREATE INDEX idx_ai_messages_chat ON ai_messages(chat_id);
 	`
 ALTER TABLE ai_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT '';
 `,
+	`
+ALTER TABLE incomes ADD COLUMN topup INTEGER NOT NULL DEFAULT 0 CHECK (topup >= 0);
+ALTER TABLE savings_transactions ADD COLUMN income_id INTEGER REFERENCES incomes(id) ON DELETE CASCADE;
+CREATE INDEX idx_savings_tx_income ON savings_transactions(income_id);
+`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
