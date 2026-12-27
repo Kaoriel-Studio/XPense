@@ -147,6 +147,14 @@ func (s *Store) ListTransactions(ctx context.Context, goalID int64, limit int) (
 	return out, rows.Err()
 }
 
+func (s *Store) GetTransaction(ctx context.Context, id int64) (models.SavingsTransaction, error) {
+	t, err := scanTx(s.DB.QueryRowContext(ctx, txSelect+" WHERE t.id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, models.ErrNotFound
+	}
+	return t, err
+}
+
 func (s *Store) CreateTransaction(ctx context.Context, goalID int64, in models.SavingsTransactionInput) (models.SavingsTransaction, error) {
 	var id int64
 	err := s.withTx(ctx, func(tx *sql.Tx) error {

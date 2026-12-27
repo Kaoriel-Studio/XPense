@@ -38,19 +38,9 @@ func (s *Store) Analytics(ctx context.Context, incomeID int64, from, to string) 
 
 	out.Mode = "range"
 	out.From, out.To = from, to
-	if err = s.DB.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(i.amount), 0), COALESCE(SUM(i.topup), 0),
-		       COALESCE((SELECT SUM(a.amount) FROM allocations a JOIN incomes x ON x.id = a.income_id WHERE a.kind = 'expense' AND a.paid = 1 AND x.date BETWEEN ? AND ?), 0),
-		       COALESCE((SELECT SUM(a.amount) FROM allocations a JOIN incomes x ON x.id = a.income_id WHERE a.kind = 'expense' AND a.paid = 0 AND x.date BETWEEN ? AND ?), 0),
-		       COALESCE((SELECT SUM(a.amount) FROM allocations a JOIN incomes x ON x.id = a.income_id LEFT JOIN savings_goals g ON g.id = a.savings_goal_id
-		                 WHERE a.kind = 'savings' AND COALESCE(g.kind, 'long') = 'long' AND x.date BETWEEN ? AND ?), 0),
-		       COALESCE((SELECT SUM(a.amount) FROM allocations a JOIN incomes x ON x.id = a.income_id JOIN savings_goals g ON g.id = a.savings_goal_id
-		                 WHERE a.kind = 'savings' AND g.kind = 'short' AND x.date BETWEEN ? AND ?), 0)
-		FROM incomes i WHERE i.date BETWEEN ? AND ?`, from, to, from, to, from, to, from, to, from, to).
-		Scan(&out.Breakdown.Received, &out.Breakdown.TopUp, &out.Breakdown.Spent, &out.Breakdown.Planned, &out.Breakdown.Saved, &out.Breakdown.Reserved); err != nil {
+	if out.Breakdown, err = s.totals(ctx, "i.date BETWEEN ? AND ?", from, to); err != nil {
 		return out, err
 	}
-	out.Breakdown.Remaining = out.Breakdown.Received + out.Breakdown.TopUp - out.Breakdown.Spent - out.Breakdown.Planned - out.Breakdown.Saved - out.Breakdown.Reserved
 	if err = s.DB.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount END), 0),
 		       COALESCE(SUM(CASE WHEN kind = 'withdrawal' THEN amount END), 0)
@@ -174,36 +164,38 @@ func (s *Store) savingsGrowth(ctx context.Context, from, to string) ([]models.Gr
 	return out, nil
 }
 
+func (s *Store) totals(ctx context.Context, where string, args ...any) (models.Totals, error) {
+	var t models.Totals
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(i.amount), 0),
+		       COALESCE(SUM(i.topup - COALESCE(r.saved + r.reserved, 0)), 0),
+		       COALESCE(SUM(x.spent), 0),
+		       COALESCE(SUM(x.planned), 0),
+		       COALESCE(SUM(x.saved - COALESCE(r.saved, 0)), 0),
+		       COALESCE(SUM(x.reserved - COALESCE(r.reserved, 0)), 0)
+		FROM incomes i
+		LEFT JOIN (SELECT a.income_id,
+		                  SUM(CASE WHEN a.kind = 'expense' AND a.paid = 1 THEN a.amount ELSE 0 END) AS spent,
+		                  SUM(CASE WHEN a.kind = 'expense' AND a.paid = 0 THEN a.amount ELSE 0 END) AS planned,
+		                  SUM(CASE WHEN a.kind = 'savings' AND COALESCE(g.kind, 'long') = 'long' THEN a.amount ELSE 0 END) AS saved,
+		                  SUM(CASE WHEN a.kind = 'savings' AND g.kind = 'short' THEN a.amount ELSE 0 END) AS reserved
+		           FROM allocations a LEFT JOIN savings_goals g ON g.id = a.savings_goal_id
+		           GROUP BY a.income_id) x ON x.income_id = i.id
+		LEFT JOIN (`+returnedSavings+`) r ON r.income_id = i.id
+		WHERE `+where, args...).Scan(&t.Received, &t.TopUp, &t.Spent, &t.Planned, &t.Saved, &t.Reserved)
+	t.Remaining = t.Received + t.TopUp - t.Spent - t.Planned - t.Saved - t.Reserved
+	return t, err
+}
+
 func (s *Store) Summary(ctx context.Context, now time.Time) (models.Summary, error) {
 	var out models.Summary
-	totals := func(where string, args ...any) (models.Totals, error) {
-		var t models.Totals
-		err := s.DB.QueryRowContext(ctx, `
-			SELECT COALESCE(SUM(i.amount), 0),
-			       COALESCE(SUM(i.topup), 0),
-			       COALESCE(SUM(x.spent), 0),
-			       COALESCE(SUM(x.planned), 0),
-			       COALESCE(SUM(x.saved), 0),
-			       COALESCE(SUM(x.reserved), 0)
-			FROM incomes i
-			LEFT JOIN (SELECT a.income_id,
-			                  SUM(CASE WHEN a.kind = 'expense' AND a.paid = 1 THEN a.amount ELSE 0 END) AS spent,
-			                  SUM(CASE WHEN a.kind = 'expense' AND a.paid = 0 THEN a.amount ELSE 0 END) AS planned,
-			                  SUM(CASE WHEN a.kind = 'savings' AND COALESCE(g.kind, 'long') = 'long' THEN a.amount ELSE 0 END) AS saved,
-			                  SUM(CASE WHEN a.kind = 'savings' AND g.kind = 'short' THEN a.amount ELSE 0 END) AS reserved
-			           FROM allocations a LEFT JOIN savings_goals g ON g.id = a.savings_goal_id
-			           GROUP BY a.income_id) x ON x.income_id = i.id
-			WHERE `+where, args...).Scan(&t.Received, &t.TopUp, &t.Spent, &t.Planned, &t.Saved, &t.Reserved)
-		t.Remaining = t.Received + t.TopUp - t.Spent - t.Planned - t.Saved - t.Reserved
-		return t, err
-	}
 	var err error
-	if out.AllTime, err = totals("1 = 1"); err != nil {
+	if out.AllTime, err = s.totals(ctx, "1 = 1"); err != nil {
 		return out, err
 	}
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	monthEnd := monthStart.AddDate(0, 1, -1)
-	if out.ThisMonth, err = totals("i.date BETWEEN ? AND ?", monthStart.Format("2006-01-02"), monthEnd.Format("2006-01-02")); err != nil {
+	if out.ThisMonth, err = s.totals(ctx, "i.date BETWEEN ? AND ?", monthStart.Format("2006-01-02"), monthEnd.Format("2006-01-02")); err != nil {
 		return out, err
 	}
 	if err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM incomes`).Scan(&out.IncomeCount); err != nil {

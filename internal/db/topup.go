@@ -54,6 +54,9 @@ func (s *Store) GoalToIncome(ctx context.Context, goalID int64, in models.GoalTo
 		if where != "" {
 			note = fmt.Sprintf("В конверт «%s»", where)
 		}
+		if in.Paid {
+			note = fmt.Sprintf("Расход «%s»", where)
+		}
 		if in.Note != "" {
 			note += ": " + in.Note
 		}
@@ -69,12 +72,58 @@ func (s *Store) GoalToIncome(ctx context.Context, goalID int64, in models.GoalTo
 			out.EnvelopeID = in.EnvelopeID
 			_, err = tx.ExecContext(ctx, `UPDATE allocations SET amount = amount + ? WHERE id = ?`, in.Amount, in.EnvelopeID)
 		case in.NewEnvelope != "":
-			item := models.AllocationInput{Kind: models.KindExpense, Title: in.NewEnvelope, Amount: in.Amount}
-			if err := item.Validate(); err != nil {
-				return err
-			}
-			out.EnvelopeID, err = insertAllocation(ctx, tx, out.IncomeID, date, item)
+			out.EnvelopeID, err = expenseFromGoal(ctx, tx, out.IncomeID, date, goalName, models.AllocationInput{
+				Title: in.NewEnvelope, Amount: in.Amount, CategoryID: in.CategoryID, Paid: &in.Paid,
+			})
 		}
+		return err
+	})
+	return out, err
+}
+
+func expenseFromGoal(ctx context.Context, tx *sql.Tx, incomeID int64, date, goalName string, item models.AllocationInput) (int64, error) {
+	item.Kind = models.KindExpense
+	item.Note = fmt.Sprintf("Из цели «%s»", goalName)
+	if err := item.Validate(); err != nil {
+		return 0, err
+	}
+	if err := resolveRefs(ctx, tx, &item); err != nil {
+		return 0, err
+	}
+	return insertAllocation(ctx, tx, incomeID, date, item)
+}
+
+func (s *Store) LinkWithdrawal(ctx context.Context, id int64, in models.LinkWithdrawalInput) (models.GoalToIncomeResult, error) {
+	out := models.GoalToIncomeResult{IncomeID: in.IncomeID}
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		t, err := scanTx(tx.QueryRowContext(ctx, txSelect+" WHERE t.id = ?", id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if t.Kind != models.TxWithdrawal || t.Transfer {
+			return models.Conflict("учесть в доходе можно только снятие с цели")
+		}
+		if t.IncomeID != nil {
+			return models.Conflict("это снятие уже учтено в доходе «%s»", *t.IncomeTitle)
+		}
+		_, date, _, err := incomeState(ctx, tx, in.IncomeID)
+		if errors.Is(err, models.ErrNotFound) {
+			return models.Invalid("доход не найден")
+		} else if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE savings_transactions SET income_id = ? WHERE id = ?`, in.IncomeID, id); err != nil {
+			return err
+		}
+		if err := addTopUp(ctx, tx, in.IncomeID, t.Amount); err != nil || in.Title == "" {
+			return err
+		}
+		paid := true
+		out.EnvelopeID, err = expenseFromGoal(ctx, tx, in.IncomeID, date, t.GoalName, models.AllocationInput{
+			Title: in.Title, Amount: t.Amount, CategoryID: in.CategoryID, Paid: &paid,
+		})
 		return err
 	})
 	return out, err
@@ -189,7 +238,7 @@ func undoTopUp(ctx context.Context, tx *sql.Tx, incomeID, amount int64) error {
 		return err
 	}
 	if free := capacity - allocated; amount > free {
-		return models.Conflict("эти деньги уже распределены в доходе: свободно %s, а вернуть нужно %s — сначала уменьшите конверт", money(free), money(amount))
+		return models.Conflict("эти деньги уже распределены в доходе: свободно %s, а вернуть нужно %s — сначала уменьшите конверт или удалите расход", money(free), money(amount))
 	}
 	return addTopUp(ctx, tx, incomeID, -amount)
 }

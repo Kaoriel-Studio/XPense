@@ -310,10 +310,27 @@ func (in *SavingsTransferInput) Validate() error {
 type GoalToIncomeInput struct {
 	EnvelopeID  int64  `json:"envelope_id"`
 	NewEnvelope string `json:"new_envelope"`
+	Paid        bool   `json:"paid"`
+	CategoryID  *int64 `json:"category_id"`
 	IncomeID    int64  `json:"income_id"`
 	Amount      int64  `json:"amount"`
 	Date        string `json:"date"`
 	Note        string `json:"note"`
+}
+
+type LinkWithdrawalInput struct {
+	IncomeID   int64  `json:"income_id"`
+	Title      string `json:"title"`
+	CategoryID *int64 `json:"category_id"`
+}
+
+func (in *LinkWithdrawalInput) Validate() error {
+	if in.IncomeID <= 0 {
+		return Invalid("выберите доход")
+	}
+	var err error
+	in.Title, err = optionalText("название", in.Title, 100)
+	return err
 }
 
 type GoalToIncomeResult struct {
@@ -331,6 +348,9 @@ func (in *GoalToIncomeInput) Validate() error {
 	}
 	if in.EnvelopeID > 0 && in.NewEnvelope != "" {
 		return Invalid("укажите либо существующий конверт, либо новый")
+	}
+	if in.Paid && in.NewEnvelope == "" {
+		return Invalid("укажите, на что потрачены деньги")
 	}
 	op := SavingsTransactionInput{Kind: TxWithdrawal, Amount: in.Amount, Date: in.Date, Note: in.Note}
 	err = op.Validate()

@@ -360,3 +360,29 @@ func TestAIPromptIsEditable(t *testing.T) {
 		t.Fatal("saving the default text must not pin a custom prompt")
 	}
 }
+
+func TestGoalSpendingEndpoints(t *testing.T) {
+	c := newServer(t, Options{})
+	register(t, c, "")
+	call := func(want int, method, path string, body any) map[string]any {
+		t.Helper()
+		code, out := c.do(method, path, body)
+		if code != want {
+			t.Fatalf("%s %s: %d %v", method, path, code, out)
+		}
+		return out
+	}
+	inc := call(201, "POST", "/api/incomes", map[string]any{"title": "ЗП", "amount": 1000, "date": "2026-12-14"})
+	goal := call(201, "POST", "/api/savings/goals", map[string]any{"name": "Копилка", "initial_balance": 1000})
+	goalPath := fmt.Sprintf("/api/savings/goals/%.0f", goal["id"])
+	call(201, "POST", goalPath+"/to-income", map[string]any{"income_id": inc["id"], "new_envelope": "MacBook", "paid": true, "category_id": 1, "amount": 300, "date": "2026-12-27", "note": ""})
+	call(400, "POST", goalPath+"/to-income", map[string]any{"income_id": inc["id"], "paid": true, "amount": 300, "date": "2026-12-27"})
+	tx := call(201, "POST", goalPath+"/transactions", map[string]any{"kind": "withdrawal", "amount": 200, "date": "2026-12-27"})
+	link := fmt.Sprintf("/api/savings/transactions/%.0f/link", tx["id"])
+	call(200, "POST", link, map[string]any{"income_id": inc["id"], "title": "Чехол", "category_id": nil})
+	call(409, "POST", link, map[string]any{"income_id": inc["id"], "title": "Чехол"})
+	after := call(200, "GET", fmt.Sprintf("/api/incomes/%.0f", inc["id"]), nil)
+	if after["spent"] != 500.0 || after["topup"] != 500.0 || after["amount"] != 1000.0 || after["remaining"] != 1000.0 {
+		t.Fatalf("income = %v", after)
+	}
+}

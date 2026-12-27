@@ -286,7 +286,8 @@ web/                 React + TypeScript, Vite, Tailwind v4, pixelarticons, Recha
 | `GET/POST /api/savings/goals`, `GET/PUT/DELETE /api/savings/goals/{id}` | Цели. `initial_balance` при создании — начальный остаток |
 | `GET/POST /api/savings/goals/{id}/transactions` | История цели, отдельное пополнение или снятие |
 | `POST /api/savings/goals/{id}/transfer` | Перевод в другую цель |
-| `POST /api/savings/goals/{id}/to-income` | Перевод из цели в конверт (`envelope_id`), новый конверт (`new_envelope` + `income_id`) или остаток дохода (`income_id`). Сумма дохода не меняется |
+| `POST /api/savings/goals/{id}/to-income` | Перевод из цели в конверт (`envelope_id`), новый конверт (`new_envelope` + `income_id`) или остаток дохода (`income_id`). Сумма дохода не меняется. С `paid: true` и `category_id` — сразу расход с названием `new_envelope` |
+| `POST /api/savings/transactions/{id}/link` | Учесть старое снятие в доходе (`income_id`): с `title` — как расход, без него — в остаток |
 | `GET /api/savings/transactions?limit=`, `PUT/DELETE /api/savings/transactions/{id}` | Последние операции, правка и удаление отдельных |
 | `GET/POST /api/templates`, `PUT/DELETE /api/templates/{id}`, `POST /api/templates/{id}/apply` | Шаблоны и их применение к доходу |
 | `GET /api/analytics?income_id=` или `?from=&to=` | Структура, категории, рост накоплений, сравнение |

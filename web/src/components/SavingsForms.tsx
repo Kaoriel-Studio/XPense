@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../api'
-import type { GoalKind, SavingsGoal, SavingsTransaction, TxKind } from '../types'
+import type { GoalKind, Income, SavingsGoal, SavingsTransaction, TxKind } from '../types'
 import { centsToInput, formatDate, money, parseMoney, todayISO } from '../lib/format'
 import { errorMessage, useData } from '../lib/store'
 import { navigate } from '../lib/router'
@@ -103,14 +103,124 @@ export function GoalModal({ goal, defaultKind = 'long', onClose }: { goal?: Savi
   )
 }
 
+const incomeOn = (incomes: Income[], date: string) => (incomes.find((i) => i.date <= date) ?? incomes[0])?.id ?? 0
+
+interface ExpenseDraft {
+  title: string
+  categoryId: number | null
+  incomeId: number
+}
+
+function IncomeSelect({ value, onChange }: { value: number; onChange: (id: number) => void }) {
+  const { incomes } = useData()
+  return (
+    <Field label="Доход" hint="Сумма дохода не изменится, расход попадёт в аналитику за его месяц">
+      {(id) => (
+        <select id={id} className="pixel-input" value={value} onChange={(e) => onChange(Number(e.target.value))}>
+          {incomes.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.title} — {formatDate(i.date)}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
+  )
+}
+
+function ExpenseFields({ draft, onChange }: { draft: ExpenseDraft; onChange: (d: ExpenseDraft) => void }) {
+  const { categories } = useData()
+  return (
+    <>
+      <Field label="На что потрачено">
+        {(id) => <input id={id} className="pixel-input" value={draft.title} onChange={(e) => onChange({ ...draft, title: e.target.value })} placeholder="MacBook" maxLength={100} required />}
+      </Field>
+      <Field label="Категория">
+        {(id) => (
+          <select id={id} className="pixel-input" value={draft.categoryId ?? ''} onChange={(e) => onChange({ ...draft, categoryId: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">Без категории</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+    </>
+  )
+}
+
+function LinkModal({ tx, onClose }: { tx: SavingsTransaction; onClose: () => void }) {
+  const { incomes, mutate } = useData()
+  const [mode, setMode] = useState<'expense' | 'budget'>('expense')
+  const [draft, setDraft] = useState<ExpenseDraft>({ title: tx.note.slice(0, 100), categoryId: null, incomeId: incomeOn(incomes, tx.date) })
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const title = mode === 'expense' ? draft.title.trim() : ''
+    if (mode === 'expense' && !title) return setError('Укажите, на что потрачены деньги')
+    setBusy(true)
+    const ok = await mutate(
+      () => api.linkWithdrawal(tx.id, { income_id: draft.incomeId, title, category_id: mode === 'expense' ? draft.categoryId : null }),
+      mode === 'expense' ? 'Расход записан' : 'Деньги добавлены в остаток дохода',
+    )
+    setBusy(false)
+    if (ok) onClose()
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Учесть снятие: ${money(tx.amount)}`}
+      icon="receipt"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Отмена
+          </Button>
+          <Button variant="gold" icon="check" type="submit" form="link-form" disabled={busy || !draft.incomeId}>
+            Учесть
+          </Button>
+        </>
+      }
+    >
+      <form id="link-form" onSubmit={submit} className="flex flex-col gap-4">
+        <FormError message={error} />
+        <Toggle
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'expense', label: 'Расход', icon: 'receipt' },
+            { value: 'budget', label: 'В остаток дохода', icon: 'coins' },
+          ]}
+        />
+        <p className="text-xs text-faint">
+          {mode === 'expense' ? 'В доходе появится оплаченный расход.' : 'Для денег, которые вы переложили в бюджет, а не потратили.'} Баланс цели «{tx.goal_name}» не изменится.
+        </p>
+        {mode === 'expense' && <ExpenseFields draft={draft} onChange={setDraft} />}
+        <IncomeSelect value={draft.incomeId} onChange={(incomeId) => setDraft({ ...draft, incomeId })} />
+      </form>
+    </Modal>
+  )
+}
+
 export function TransactionModal({ goal, defaultKind = 'deposit', tx, onClose }: { goal: SavingsGoal; defaultKind?: TxKind; tx?: SavingsTransaction; onClose: () => void }) {
-  const { mutate } = useData()
+  const { incomes, mutate } = useData()
   const [kind, setKind] = useState<TxKind>(tx?.kind ?? defaultKind)
   const [amount, setAmount] = useState(tx ? centsToInput(tx.amount) : '')
   const [date, setDate] = useState(tx?.date ?? todayISO())
   const [note, setNote] = useState(tx?.note ?? '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [track, setTrack] = useState(true)
+  const [draft, setDraft] = useState<ExpenseDraft>({ title: '', categoryId: null, incomeId: 0 })
+  const canTrack = !tx && kind === 'withdrawal' && incomes.length > 0
+  const asExpense = canTrack && track
+  const incomeId = draft.incomeId || incomeOn(incomes, date)
   const out = outLabel(goal)
   const available = goal.balance - (tx ? (tx.kind === 'deposit' ? tx.amount : -tx.amount) : 0)
 
@@ -119,11 +229,16 @@ export function TransactionModal({ goal, defaultKind = 'deposit', tx, onClose }:
     const cents = parseMoney(amount)
     if (!cents || cents <= 0) return setError('Введите сумму больше нуля')
     if (kind === 'withdrawal' && cents > available) return setError(`Можно ${out.toLowerCase()} не больше ${money(Math.max(available, 0))}`)
+    if (asExpense && !draft.title.trim()) return setError('Укажите, на что потрачены деньги')
     setBusy(true)
     const body = { kind, amount: cents, date, note }
     const ok = await mutate(
-      () => (tx ? api.updateTransaction(tx.id, body) : api.createTransaction(goal.id, body)),
-      tx ? 'Операция изменена' : kind === 'deposit' ? (goal.kind === 'long' ? 'Пополнение записано (+XP)' : 'Пополнение записано') : `${out}: записано`,
+      () => {
+        if (tx) return api.updateTransaction(tx.id, body)
+        if (!asExpense) return api.createTransaction(goal.id, body)
+        return api.goalToIncome(goal.id, { income_id: incomeId, new_envelope: draft.title.trim(), paid: true, category_id: draft.categoryId, amount: cents, date, note })
+      },
+      asExpense ? 'Расход записан' : tx ? 'Операция изменена' : kind === 'deposit' ? (goal.kind === 'long' ? 'Пополнение записано (+XP)' : 'Пополнение записано') : `${out}: записано`,
     )
     setBusy(false)
     if (ok) onClose()
@@ -170,6 +285,21 @@ export function TransactionModal({ goal, defaultKind = 'deposit', tx, onClose }:
             {(id) => <input id={id} type="date" className="pixel-input" value={date} onChange={(e) => setDate(e.target.value)} required />}
           </Field>
         </div>
+        {canTrack && (
+          <label className="panel-inset flex cursor-pointer items-center gap-3 p-3 text-sm">
+            <input type="checkbox" className="h-4 w-4 accent-[var(--color-remain)]" checked={track} onChange={(e) => setTrack(e.target.checked)} />
+            <span>
+              Записать в расходы
+              <span className="block text-xs text-faint">Покупка появится в доходе и в аналитике. Не отмечено — деньги просто уйдут из цели.</span>
+            </span>
+          </label>
+        )}
+        {asExpense && (
+          <>
+            <ExpenseFields draft={draft} onChange={setDraft} />
+            <IncomeSelect value={incomeId} onChange={(id) => setDraft({ ...draft, incomeId: id })} />
+          </>
+        )}
         <Field label="Заметка (необязательно)">
           {(id) => (
             <input
@@ -286,7 +416,8 @@ export function TransferModal({ goal, onClose }: { goal: SavingsGoal; onClose: (
 }
 
 export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: SavingsTransaction[]; goals: SavingsGoal[]; showGoal?: boolean; onNavigate?: () => void }) {
-  const { mutate } = useData()
+  const { incomes, mutate } = useData()
+  const [linking, setLinking] = useState<SavingsTransaction | null>(null)
   const [editing, setEditing] = useState<SavingsTransaction | null>(null)
   const [confirm, setConfirm] = useState<SavingsTransaction | null>(null)
   const goalOf = (t: SavingsTransaction) => goals.find((g) => g.id === t.goal_id)
@@ -322,6 +453,11 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
                   ) : (
                     <span>вручную</span>
                   )}
+                  {t.kind === 'withdrawal' && !t.transfer && !t.income_id && incomes.length > 0 && (
+                    <button type="button" className="cursor-pointer text-gold underline-offset-2 hover:underline" onClick={() => setLinking(t)}>
+                      Учесть как расход
+                    </button>
+                  )}
                 </div>
               </div>
               <span className={`money text-sm ${t.kind === 'deposit' ? 'text-remain' : 'text-spent'}`}>
@@ -342,6 +478,7 @@ export function TxList({ txs, goals, showGoal = false, onNavigate }: { txs: Savi
           )
         })}
       </ul>
+      {linking && <LinkModal tx={linking} onClose={() => setLinking(null)} />}
       {editing && editGoal && <TransactionModal goal={editGoal} tx={editing} onClose={() => setEditing(null)} />}
       <ConfirmModal
         open={!!confirm}

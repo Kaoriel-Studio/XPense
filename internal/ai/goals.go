@@ -98,14 +98,10 @@ func explainGoal(err error, g models.SavingsGoal) error {
 
 func (t *toolbox) goalToEnvelope(ctx context.Context, g models.SavingsGoal, in models.GoalToIncomeInput) (any, error) {
 	if in.EnvelopeID == 0 && in.IncomeID == 0 {
-		latest, err := t.store.ListIncomes(ctx, db.IncomeFilter{Limit: 1})
-		if err != nil {
+		var err error
+		if in.IncomeID, err = t.incomeOn(ctx, ""); err != nil {
 			return nil, err
 		}
-		if len(latest) == 0 {
-			return nil, models.Invalid("доходов ещё нет — переводить деньги некуда")
-		}
-		in.IncomeID = latest[0].ID
 	}
 	if err := in.Validate(); err != nil {
 		return nil, err
@@ -114,7 +110,11 @@ func (t *toolbox) goalToEnvelope(ctx context.Context, g models.SavingsGoal, in m
 	if err != nil {
 		return nil, explainGoal(err, g)
 	}
-	goal, err := t.goalAfter(ctx, g.ID)
+	return t.movedView(ctx, g.ID, moved)
+}
+
+func (t *toolbox) movedView(ctx context.Context, goalID int64, moved models.GoalToIncomeResult) (any, error) {
+	goal, err := t.goalAfter(ctx, goalID)
 	if err != nil {
 		return nil, err
 	}
@@ -124,13 +124,50 @@ func (t *toolbox) goalToEnvelope(ctx context.Context, g models.SavingsGoal, in m
 	}
 	out := map[string]any{"goal": goal, "income": incomeView(inc, false)}
 	if moved.EnvelopeID > 0 {
-		env, err := t.store.GetAllocation(ctx, moved.EnvelopeID)
+		item, err := t.store.GetAllocation(ctx, moved.EnvelopeID)
 		if err != nil {
 			return nil, err
 		}
-		out["envelope"] = allocView(env)
+		key := "envelope"
+		if item.Paid {
+			key = "expense"
+		}
+		out[key] = allocView(item)
 	}
 	return out, nil
+}
+
+func (t *toolbox) incomeOn(ctx context.Context, date string) (int64, error) {
+	for _, to := range []string{date, ""} {
+		list, err := t.store.ListIncomes(ctx, db.IncomeFilter{To: to, Limit: 1})
+		if err != nil {
+			return 0, err
+		}
+		if len(list) > 0 {
+			return list[0].ID, nil
+		}
+	}
+	return 0, models.Invalid("доходов ещё нет — сначала добавьте доход")
+}
+
+func (t *toolbox) linkWithdrawal(ctx context.Context, id int64, in models.LinkWithdrawalInput) (any, error) {
+	tx, err := t.store.GetTransaction(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if in.IncomeID == 0 {
+		if in.IncomeID, err = t.incomeOn(ctx, tx.Date); err != nil {
+			return nil, err
+		}
+	}
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+	moved, err := t.store.LinkWithdrawal(ctx, id, in)
+	if err != nil {
+		return nil, err
+	}
+	return t.movedView(ctx, tx.GoalID, moved)
 }
 
 func (t *toolbox) expenseToGoal(ctx context.Context, g models.SavingsGoal, fromID, amount int64) (any, error) {
@@ -171,6 +208,8 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 		Envelope int64    `json:"envelope_id"`
 		New      string   `json:"new_envelope"`
 		IncomeID int64    `json:"income_id"`
+		Title    string   `json:"title"`
+		Category string   `json:"category"`
 	}
 	if err := decode(&a); err != nil {
 		return nil, err
@@ -178,6 +217,13 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 	s := t.store
 	if name == "delete_goal_transaction" {
 		return map[string]bool{"deleted": true}, s.DeleteTransaction(ctx, a.ID)
+	}
+	if name == "link_goal_withdrawal" {
+		category, err := t.categoryID(ctx, a.Category)
+		if err != nil {
+			return nil, err
+		}
+		return t.linkWithdrawal(ctx, a.ID, models.LinkWithdrawalInput{IncomeID: a.IncomeID, Title: a.Title, CategoryID: category})
 	}
 	if a.Date == "" {
 		a.Date = t.now().Format("2006-01-02")
@@ -193,6 +239,18 @@ func (t *toolbox) goalTool(ctx context.Context, name string, decode func(any) er
 	switch name {
 	case "goal_to_envelope":
 		in := models.GoalToIncomeInput{EnvelopeID: a.Envelope, NewEnvelope: a.New, IncomeID: a.IncomeID, Amount: amount, Date: a.Date, Note: or(a.Note, "")}
+		return t.goalToEnvelope(ctx, g, in)
+
+	case "spend_from_goal":
+		in := models.GoalToIncomeInput{NewEnvelope: a.Title, Paid: true, IncomeID: a.IncomeID, Amount: amount, Date: a.Date, Note: or(a.Note, "")}
+		if in.CategoryID, err = t.categoryID(ctx, a.Category); err != nil {
+			return nil, err
+		}
+		if in.IncomeID == 0 {
+			if in.IncomeID, err = t.incomeOn(ctx, a.Date); err != nil {
+				return nil, err
+			}
+		}
 		return t.goalToEnvelope(ctx, g, in)
 
 	case "expense_to_goal":

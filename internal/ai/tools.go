@@ -113,13 +113,26 @@ var toolDefs = []map[string]any{
 		"goal": str("current goal name"), "new_name": str("new name"), "target": num("target amount in major currency units, 0 = no target"),
 		"due_date": str("due date " + dateHint + "; empty string removes it"), "note": str("note"), "archived": boolean("true = finished, false = active again"),
 	}, "goal")),
-	fn("goal_transaction", "Record money leaving or entering a goal directly, past any income. withdrawal = the user spent or took out money saved in the goal (e.g. bought a gift from the gifts reserve); to put it into an envelope use goal_to_envelope. deposit = money that is not part of any income in the app; to save money from a paycheck use add_allocations with kind=savings.", obj(map[string]any{
+	fn("goal_transaction", "Record money leaving or entering a goal directly, past any income. withdrawal = money left the goal and must not count as spending; for a purchase use spend_from_goal, to put money into an envelope use goal_to_envelope. deposit = money that is not part of any income in the app; to save money from a paycheck use add_allocations with kind=savings.", obj(map[string]any{
 		"goal": str("goal name"), "kind": map[string]any{"type": "string", "enum": []string{models.TxWithdrawal, models.TxDeposit}},
 		"amount": num("amount in major currency units"), "date": str(dateHint + ", default today"), "note": str("what it was for"),
 	}, "goal", "kind", "amount")),
 	fn("transfer_between_goals", "Move saved money from one goal to another.", obj(map[string]any{
 		"from_goal": str("goal name"), "to_goal": str("goal name"), "amount": num("amount in major currency units"), "date": str(dateHint + ", default today"), "note": str("note"),
 	}, "from_goal", "to_goal", "amount")),
+	fn("spend_from_goal", "Record a purchase paid with money saved in a goal. In one atomic step it takes the money out of the goal and adds a paid expense to an income, so the purchase appears in spending and analytics. The income amount and its other items do not change. Works when the income is fully allocated.", obj(map[string]any{
+		"goal": str("goal name"), "amount": num("amount in major currency units"),
+		"title":     str("what the money was spent on, in the user's words"),
+		"category":  str("expense category name"),
+		"income_id": integer("income the expense is recorded in (default: the latest income on or before the date)"),
+		"date":      str(dateHint + ", default today"), "note": str("note"),
+	}, "goal", "amount", "title")),
+	fn("link_goal_withdrawal", "Count an old withdrawal from a goal in an income without changing the goal's balance. With title it becomes a paid expense there and appears in spending and analytics. Without title the money is added to the income's remaining money. Only for withdrawals that goal_history shows without to_income.", obj(map[string]any{
+		"id":        integer("withdrawal id from goal_history"),
+		"title":     str("what the money was spent on; omit if it was moved into the budget and not spent"),
+		"category":  str("expense category name"),
+		"income_id": integer("income id (default: the latest income on or before the withdrawal date)"),
+	}, "id")),
 	fn("goal_to_envelope", "Move saved money from a goal into the budget in one atomic step: into an existing envelope, a new envelope, or the income's remaining money when neither is given. The income amount and the received total do not change. Works when the income is fully allocated.", obj(map[string]any{
 		"goal": str("goal name"), "amount": num("amount in major currency units"),
 		"envelope_id":  integer("id of the open envelope that receives the money"),
@@ -152,7 +165,7 @@ var toolDefs = []map[string]any{
 var mutating = map[string]bool{
 	"create_income": true, "spend_from_envelope": true, "add_allocations": true, "update_allocation": true, "set_paid": true, "delete_allocation": true,
 	"move_money": true, "update_income": true, "update_goal": true, "goal_transaction": true, "transfer_between_goals": true, "delete_goal_transaction": true,
-	"goal_to_envelope": true, "expense_to_goal": true,
+	"goal_to_envelope": true, "expense_to_goal": true, "spend_from_goal": true, "link_goal_withdrawal": true,
 	"create_category": true, "create_goal": true, "save_template": true, "delete_template": true, "apply_template": true,
 }
 
@@ -373,7 +386,7 @@ func (t *toolbox) dispatch(ctx context.Context, name string, raw json.RawMessage
 	case "move_money":
 		return t.moveMoney(ctx, decode)
 
-	case "update_goal", "goal_transaction", "transfer_between_goals", "goal_history", "delete_goal_transaction", "goal_to_envelope", "expense_to_goal":
+	case "update_goal", "goal_transaction", "transfer_between_goals", "goal_history", "delete_goal_transaction", "goal_to_envelope", "expense_to_goal", "spend_from_goal", "link_goal_withdrawal":
 		return t.goalTool(ctx, name, decode)
 
 	case "create_income":

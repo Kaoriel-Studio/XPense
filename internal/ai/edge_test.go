@@ -256,3 +256,23 @@ func TestGoalMoneyGoesToEnvelopeAndBack(t *testing.T) {
 		t.Errorf("balance not explained: %s", r.out)
 	}
 }
+
+func TestGoalPurchasesAreSpending(t *testing.T) {
+	ctx := context.Background()
+	tb := newToolbox(t)
+	incomeID, _ := fullIncome(t, tb.store)
+	must(t, tb.run(ctx, "create_goal", `{"name":"Копилка","kind":"long","initial_balance":1000}`))
+	out := must(t, tb.run(ctx, "spend_from_goal", `{"goal":"Копилка","amount":300,"title":"MacBook","category":"Покупки"}`))
+	if out["expense"].(map[string]any)["title"] != "MacBook" || out["goal"].(map[string]any)["balance"] != 700.0 {
+		t.Fatalf("result = %v", out)
+	}
+	old := must(t, tb.run(ctx, "goal_transaction", `{"goal":"Копилка","kind":"withdrawal","amount":200}`))
+	args := fmt.Sprintf(`{"id":%.0f,"title":"Чехол","category":"Покупки"}`, old["transaction_id"])
+	must(t, tb.run(ctx, "link_goal_withdrawal", args))
+	if r := tb.run(ctx, "link_goal_withdrawal", args); !strings.Contains(r.err, "уже учтено") {
+		t.Errorf("linked twice: %s", r.out)
+	}
+	if inc, _ := tb.store.GetIncome(ctx, incomeID); inc.Spent != 50000 || inc.TopUp != 50000 || inc.Remaining != 0 {
+		t.Fatalf("income = %+v", inc)
+	}
+}

@@ -88,7 +88,7 @@ func TestGoalMoneyMovesToEnvelopeAndBack(t *testing.T) {
 	if err := move(models.GoalToIncomeInput{IncomeID: inc.ID, Amount: 5000}); err != nil {
 		t.Fatal(err)
 	}
-	check(40000, 8073832, 5000, 10300, 5000)
+	check(40000, 8073832, 0, 5300, 5000)
 	txs, _ = s.ListTransactions(ctx, goal.ID, 1)
 	if err := s.DeleteTransaction(ctx, txs[0].ID); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestGoalMoneyMovesToEnvelopeAndBack(t *testing.T) {
 	if err := move(models.GoalToIncomeInput{IncomeID: inc.ID, NewEnvelope: "Кафе", Amount: 7000}); err != nil {
 		t.Fatal(err)
 	}
-	check(40000, 8071832, 7000, 10300, 0)
+	check(40000, 8071832, 0, 3300, 0)
 	if err := s.DeleteIncome(ctx, inc.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -146,5 +146,108 @@ func TestToppedUpIncomeSurvivesGoalDeletion(t *testing.T) {
 	}
 	if after, _ := s.GetIncome(ctx, inc.ID); after.Remaining != 100 || after.Planned != 1000 {
 		t.Fatalf("income %+v", after)
+	}
+}
+
+func TestPurchasesFromGoalsReachAnalytics(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	alfa, _ := s.CreateGoal(ctx, models.SavingsGoalInput{Name: "Копилка Альфа", InitialBalance: 8068532})
+	gift, _ := s.CreateGoal(ctx, models.SavingsGoalInput{Name: "Подарок", Kind: models.GoalShort})
+	other, _ := s.CreateGoal(ctx, models.SavingsGoalInput{Name: "Прочие резервы", Kind: models.GoalShort})
+	inc, _ := s.CreateIncome(ctx, models.IncomeInput{Title: "ЗП", Amount: 17181132, Date: "2026-12-14"})
+	paid := true
+	if _, err := s.CreateAllocations(ctx, inc.ID, []models.AllocationInput{
+		{Kind: "expense", Title: "Прочее", Amount: 14884599, Paid: &paid},
+		{Kind: "expense", Title: "Продукты", Amount: 191632},
+		{Kind: "savings", Amount: 731501, SavingsGoalID: &gift.ID},
+		{Kind: "savings", Amount: 1373400, SavingsGoalID: &other.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	withdraw := func(goalID, amount int64) int64 {
+		t.Helper()
+		tx, err := s.CreateTransaction(ctx, goalID, models.SavingsTransactionInput{Kind: "withdrawal", Amount: amount, Date: "2026-12-25"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx.ID
+	}
+	link := func(id int64, title string) int64 {
+		t.Helper()
+		out, err := s.LinkWithdrawal(ctx, id, models.LinkWithdrawalInput{IncomeID: inc.ID, Title: title, CategoryID: ptr(1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.EnvelopeID
+	}
+	mac := withdraw(alfa.ID, 2627200)
+	skates := withdraw(gift.ID, 374800)
+	refund, err := s.CreateTransaction(ctx, gift.ID, models.SavingsTransactionInput{Kind: "deposit", Amount: 32699, Date: "2026-12-25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tripods := withdraw(gift.ID, 389400)
+	groceries := withdraw(alfa.ID, 141332)
+
+	link(mac, "MacBook")
+	if _, err := s.LinkWithdrawal(ctx, mac, models.LinkWithdrawalInput{IncomeID: inc.ID}); !isConflict(err) {
+		t.Fatalf("linked twice: %v", err)
+	}
+	if _, err := s.LinkWithdrawal(ctx, refund.ID, models.LinkWithdrawalInput{IncomeID: inc.ID}); !isConflict(err) {
+		t.Fatalf("deposit linked: %v", err)
+	}
+	link(skates, "Коньки")
+	expense := link(tripods, "Штативы")
+	if err := s.ExpenseToGoal(ctx, expense, gift.ID, 32699); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteTransaction(ctx, refund.ID); err != nil {
+		t.Fatal(err)
+	}
+	link(groceries, "")
+	if _, err := s.UpdateIncome(ctx, inc.ID, models.IncomeInput{Title: "ЗП", Amount: 17039800, Date: "2026-12-14"}); err != nil {
+		t.Fatal(err)
+	}
+
+	want := models.Totals{Received: 17039800, TopUp: 2768532, Spent: 18243300, Planned: 191632, Reserved: 1373400}
+	an, err := s.Analytics(ctx, 0, "2026-12-01", "2026-12-31")
+	if err != nil || an.Breakdown != want {
+		t.Fatalf("range %+v (%v), want %+v", an.Breakdown, err, want)
+	}
+	if one, err := s.Analytics(ctx, inc.ID, "", ""); err != nil || one.Breakdown != want {
+		t.Fatalf("income %+v (%v), want %+v", one.Breakdown, err, want)
+	}
+	for _, c := range an.ByCategory {
+		if c.CategoryID != nil && c.Amount != 2627200+731501 {
+			t.Fatalf("category = %+v", c)
+		}
+	}
+	a, _ := s.GetGoal(ctx, alfa.ID)
+	g, _ := s.GetGoal(ctx, gift.ID)
+	if a.Balance != 5300000 || g.Balance != 0 {
+		t.Fatalf("balances %d, %d", a.Balance, g.Balance)
+	}
+}
+
+func TestSpendFromGoal(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	goal, _ := s.CreateGoal(ctx, models.SavingsGoalInput{Name: "Копилка", InitialBalance: 1000})
+	inc, _ := s.CreateIncome(ctx, models.IncomeInput{Title: "ЗП", Amount: 100, Date: "2026-12-14"})
+	in := models.GoalToIncomeInput{IncomeID: inc.ID, NewEnvelope: "MacBook", Paid: true, CategoryID: ptr(999), Amount: 700, Date: "2026-12-27"}
+	if _, err := s.GoalToIncome(ctx, goal.ID, in); err == nil {
+		t.Fatal("unknown category accepted")
+	}
+	in.CategoryID = ptr(1)
+	out, err := s.GoalToIncome(ctx, goal.ID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.GetAllocation(ctx, out.EnvelopeID)
+	after, _ := s.GetIncome(ctx, inc.ID)
+	g, _ := s.GetGoal(ctx, goal.ID)
+	if !a.Paid || a.Note != "Из цели «Копилка»" || after.Spent != 700 || after.Amount != 100 || after.Remaining != 100 || g.Balance != 300 {
+		t.Fatalf("expense %+v income %+v goal %d", a, after, g.Balance)
 	}
 }

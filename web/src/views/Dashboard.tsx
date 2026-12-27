@@ -44,6 +44,11 @@ export function Dashboard() {
             <div className="mt-4 flex flex-col gap-2">
               <SegmentBar segments={incomeSegments(month)} total={month.received + month.topup} blocks={32} height={16} />
               <Legend items={incomeSegments(month)} total={month.received + month.topup} />
+              {month.topup > 0 && (
+                <p className="text-xs text-muted">
+                  Добавлено из целей: <span className="money text-saved">{money(month.topup)}</span>
+                </p>
+              )}
             </div>
           )}
           {all && (

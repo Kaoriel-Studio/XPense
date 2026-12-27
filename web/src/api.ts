@@ -141,10 +141,12 @@ export const api = {
   createTransaction: (goalId: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
     request<SavingsTransaction>('POST', `/savings/goals/${goalId}/transactions`, t),
   transferSavings: (goalId: number, t: { to_goal_id: number; amount: number; date: string; note: string }) => request<void>('POST', `/savings/goals/${goalId}/transfer`, t),
-  goalToIncome: (goalId: number, t: { envelope_id?: number; income_id?: number; amount: number; date: string; note: string }) =>
+  goalToIncome: (goalId: number, t: { envelope_id?: number; income_id?: number; new_envelope?: string; paid?: boolean; category_id?: number | null; amount: number; date: string; note: string }) =>
     request<{ income_id: number; envelope_id: number }>('POST', `/savings/goals/${goalId}/to-income`, t),
   updateTransaction: (id: number, t: { kind: TxKind; amount: number; date: string; note: string }) =>
     request<SavingsTransaction>('PUT', `/savings/transactions/${id}`, t),
+  linkWithdrawal: (id: number, t: { income_id: number; title: string; category_id: number | null }) =>
+    request<{ income_id: number; envelope_id: number }>('POST', `/savings/transactions/${id}/link`, t),
   deleteTransaction: (id: number) => request<void>('DELETE', `/savings/transactions/${id}`),
 
   templates: () => request<Template[]>('GET', '/templates'),

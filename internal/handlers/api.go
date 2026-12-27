@@ -557,6 +557,29 @@ func (a *API) goalToIncome(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, out)
 }
 
+func (a *API) linkWithdrawal(w http.ResponseWriter, r *http.Request) {
+	id, err := idParam(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var in models.LinkWithdrawalInput
+	if err := decode(r, &in); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := in.Validate(); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out, err := a.store(r).LinkWithdrawal(r.Context(), id, in)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (a *API) deleteTransaction(w http.ResponseWriter, r *http.Request) {
 	id, err := idParam(r)
 	if err != nil {

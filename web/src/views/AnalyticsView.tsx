@@ -226,6 +226,11 @@ export function AnalyticsView({ params }: { params: URLSearchParams }) {
                   <StatTile label="Накоплено" value={b?.saved ?? 0} tone="saved" icon="archive" hint={pctOf(b?.saved, available)} />
                   <StatTile label="Не распределено" value={b?.remaining ?? 0} tone="remain" icon="coins" hint={pctOf(b?.remaining, available)} />
                 </div>
+                {b && b.topup > 0 && (
+                  <p className="text-xs text-muted">
+                    Из целей: <span className="money text-saved">{money(b.topup)}</span> — эти деньги потрачены или распределены сверх полученного дохода.
+                  </p>
+                )}
                 {data.mode === 'range' && (data.deposits > 0 || data.withdrawals > 0) && (
                   <p className="text-xs text-muted">
                     Накопления за период: <span className="text-remain">+{money(data.deposits)}</span> пополнено,{' '}

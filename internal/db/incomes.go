@@ -9,15 +9,27 @@ import (
 	"xpense/internal/models"
 )
 
+const returnedSavings = `
+SELECT s.income_id,
+       SUM(CASE WHEN g.kind = 'short' THEN 0 ELSE MIN(s.amount, t.amount) END) AS saved,
+       SUM(CASE WHEN g.kind = 'short' THEN MIN(s.amount, t.amount) ELSE 0 END) AS reserved
+FROM (SELECT income_id, savings_goal_id AS goal_id, SUM(amount) AS amount FROM allocations
+      WHERE kind = 'savings' AND savings_goal_id IS NOT NULL GROUP BY income_id, savings_goal_id) s
+JOIN (SELECT income_id, goal_id, SUM(amount) AS amount FROM savings_transactions
+      WHERE income_id IS NOT NULL GROUP BY income_id, goal_id) t ON t.income_id = s.income_id AND t.goal_id = s.goal_id
+JOIN savings_goals g ON g.id = s.goal_id
+GROUP BY s.income_id`
+
 const incomeSelect = `
-SELECT i.id, i.title, i.amount, i.topup, i.date, i.note, i.created_at,
+SELECT i.id, i.title, i.amount, i.topup - COALESCE(r.saved + r.reserved, 0), i.date, i.note, i.created_at,
        COALESCE(SUM(CASE WHEN a.kind = 'expense' AND a.paid = 1 THEN a.amount END), 0) AS spent,
        COALESCE(SUM(CASE WHEN a.kind = 'expense' AND a.paid = 0 THEN a.amount END), 0) AS planned,
-       COALESCE(SUM(CASE WHEN a.kind = 'savings' AND COALESCE(g.kind, 'long') = 'long' THEN a.amount END), 0) AS saved,
-       COALESCE(SUM(CASE WHEN a.kind = 'savings' AND g.kind = 'short' THEN a.amount END), 0) AS reserved
+       COALESCE(SUM(CASE WHEN a.kind = 'savings' AND COALESCE(g.kind, 'long') = 'long' THEN a.amount END), 0) - COALESCE(r.saved, 0) AS saved,
+       COALESCE(SUM(CASE WHEN a.kind = 'savings' AND g.kind = 'short' THEN a.amount END), 0) - COALESCE(r.reserved, 0) AS reserved
 FROM incomes i
 LEFT JOIN allocations a ON a.income_id = i.id
-LEFT JOIN savings_goals g ON g.id = a.savings_goal_id`
+LEFT JOIN savings_goals g ON g.id = a.savings_goal_id
+LEFT JOIN (` + returnedSavings + `) r ON r.income_id = i.id`
 
 func scanIncome(sc interface{ Scan(...any) error }) (models.Income, error) {
 	var in models.Income

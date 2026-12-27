@@ -156,6 +156,7 @@ func NewRouter(budgets *db.Budgets, opt Options) http.Handler {
 				r.Get("/transactions", a.listAllTransactions)
 				r.Put("/transactions/{id}", a.updateTransaction)
 				r.Delete("/transactions/{id}", a.deleteTransaction)
+				r.Post("/transactions/{id}/link", a.linkWithdrawal)
 			})
 
 			r.Route("/templates", func(r chi.Router) {
